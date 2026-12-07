@@ -1,9 +1,22 @@
-node_modules/
-data/*.db
-data/*.db-*
-data/outbox/
-.env
+# Logs
+logs
 *.log
+npm-debug.log*
 
-# Local build notes, not for the public repo
-PROGRESS.md
+node_modules
+dist
+dist-ssr
+*.local
+
+# Facin
+.wrangler/
+data.db-shm
+data.db-wal
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.sw?
