@@ -1,56 +1,38 @@
 /**
- * Seed do piloto estúdio — dados de exemplo em PT-BR, sem dado real.
+ * Seed do piloto encanador — dados de exemplo em PT-BR, sem dado real.
  *
- * Professores, aulas com capacidade, produtos e pacotes de exemplo. O
- * seed só insere quando a tabela está vazia no D1 inteiro (piloto) ou
- * quando o tenant novo não tem professores (seedTenant, cadastro).
+ * Tipos de serviço (hidráulica e elétrica), 3 técnicos e clientes de
+ * exemplo. O seed só insere quando a tabela está vazia no D1 inteiro
+ * (piloto) ou quando o tenant novo não tem prestadores (seedTenant).
  * Sample data must never fail a request; retry on the next one.
  */
 import { get, query, run } from "./db.ts";
 
- /** [id, name, email, title, color, comissao_percent] */
-const PROFESSORES: ReadonlyArray<readonly [number, string, string, string, string, number]> = [
-  [1, "Camila Duarte", "", "Yoga", "#12663D", 30],
-  [2, "Rafael Monteiro", "", "Pilates", "#0D4F2F", 30],
-  [3, "Beatriz Lima", "", "Funcional", "#78440A", 25],
-  [4, "Thiago Santos", "", "Alongamento", "#57534C", 25],
+/** [id, nome, descricao, area, pede_visita_tecnica] */
+const TIPOS_SERVICO: ReadonlyArray<readonly [number, string, string, string, number]> = [
+  [1, "Vazamento", "Localização e reparo de vazamento em canos e conexões.", "hidraulica", 1],
+  [2, "Desentupimento", "Desentupimento de pia, ralo, vaso ou caixa de gordura.", "hidraulica", 0],
+  [3, "Instalação de chuveiro", "Troca ou instalação de chuveiro elétrico ou a gás.", "hidraulica", 1],
+  [4, "Troca de torneira", "Troca de torneira de pia, tanque ou jardim.", "hidraulica", 0],
+  [5, "Instalação de caixa d'água", "Instalação ou troca de caixa d'água e tubulação.", "hidraulica", 1],
+  [6, "Quadro elétrico", "Revisão, troca ou instalação de quadro de disjuntores.", "eletrica", 1],
+  [7, "Tomadas e interruptores", "Instalação ou troca de tomadas e interruptores.", "eletrica", 0],
+  [8, "Instalação de ventilador de teto", "Instalação elétrica e fixação de ventilador de teto.", "eletrica", 1],
 ];
 
-/** [id, name, description, duration, price, capacidade, color, category] */
-const AULAS: ReadonlyArray<readonly [number, string, string, string, number, number, number, string, string]> = [
-  [1, "Yoga Flow", "Aula de yoga com foco em respiração e mobilidade.", 60, 45, 15, "#12663D", "yoga"],
-  [2, "Pilates Reformer", "Pilates no reformer, força e postura.", 50, 60, 8, "#0D4F2F", "pilates"],
-  [3, "Pilates Mat", "Pilates no solo, sem aparelho.", 50, 40, 12, "#0D4F2F", "pilates"],
-  [4, "Funcional", "Treino funcional em circuito, para todos os níveis.", 45, 35, 16, "#78440A", "funcional"],
-  [5, "Alongamento", "Alongamento guiado para flexibilidade e recuperação.", 40, 30, 15, "#57534C", "alongamento"],
-  [6, "Yoga Restaurativo", "Yoga suave, para relaxar e dormir melhor.", 60, 45, 12, "#12663D", "yoga"],
-  [7, "HIIT Leve", "Intervalado de baixo impacto, condicionamento.", 30, 35, 14, "#8B1D1D", "funcional"],
-  [8, "Meditação Guiada", "Respiração e meditação para começar o dia.", 30, 25, 20, "#12663D", "yoga"],
+/** [id, name, email, area, color] */
+const PRESTADORES: ReadonlyArray<readonly [number, string, string, string, string]> = [
+  [1, "Marcos Oliveira", "", "hidraulica", "#12663D"],
+  [2, "André Souza", "", "eletrica", "#0D4F2F"],
+  [3, "Paulo Henrique Costa", "", "ambas", "#78440A"],
 ];
 
-/** [id, name, email, phone] */
-const ALUNOS: ReadonlyArray<readonly [number, string, string, string]> = [
-  [1, "Ana Souza", "", "(81) 99911-2233"],
-  [2, "Bruno Almeida", "", "(81) 98822-3344"],
-  [3, "Carla Mendes", "", "(81) 97733-4455"],
-  [4, "Diego Ferreira", "", "(81) 96644-5566"],
-];
-
-/** [id, name, brand, category, price, cost, stock] */
-const PRODUTOS: ReadonlyArray<readonly [number, string, string, string, number, number, number]> = [
-  [1, "Tapete de yoga", "Estúdio", "acessório", 89.9, 45, 12],
-  [2, "Garrafa térmica 750ml", "Estúdio", "acessório", 59.9, 28, 20],
-  [3, "Meia antiderrapante", "Estúdio", "vestuário", 34.9, 15, 30],
-  [4, "Faixa elástica", "Estúdio", "acessório", 24.9, 10, 25],
-  [5, "Bloco de yoga", "Estúdio", "acessório", 39.9, 18, 15],
-];
-
-/** [id, nome, aulas_inclusas, preco, validade_dias, ativo] */
-const PACOTES: ReadonlyArray<readonly [number, string, number, number, number, number]> = [
-  [1, "Pacote 4 aulas", 4, 140, 30, 1],
-  [2, "Pacote 8 aulas", 8, 260, 30, 1],
-  [3, "Pacote 12 aulas", 12, 360, 30, 1],
-  [4, "Pacote 20 aulas", 20, 540, 60, 1],
+/** [id, name, email, phone, endereco_padrao] */
+const CLIENTES: ReadonlyArray<readonly [number, string, string, string, string]> = [
+  [1, "Ana Souza", "", "81999112233", "Rua das Acácias, 120 — Boa Viagem"],
+  [2, "Bruno Almeida", "", "81988223344", "Av. Norte, 450 apto 302 — Casa Amarela"],
+  [3, "Carla Mendes", "", "81977334455", "Rua do Sol, 88 — Recife Antigo"],
+  [4, "Diego Ferreira", "", "81966445566", "Rua das Palmeiras, 15 — Parnamirim"],
 ];
 
 async function seedIfEmpty(
@@ -68,59 +50,72 @@ async function seedIfEmpty(
 
 export async function ensureSeeded(): Promise<void> {
   try {
-    await run("INSERT OR IGNORE INTO _meta (key, value) VALUES ('booking_counter', '0')");
-    await run("INSERT OR IGNORE INTO _meta (key, value) VALUES ('booking_prefix', 'AGD')");
-    await seedIfEmpty("professores", ["id", "name", "email", "title", "color", "comissao_percent"], PROFESSORES);
-    await seedIfEmpty("aulas", ["id", "name", "description", "duration", "price", "capacidade", "color", "category"], AULAS);
-    await seedIfEmpty("alunos", ["id", "name", "email", "phone"], ALUNOS);
-    await seedIfEmpty("produtos", ["id", "name", "brand", "category", "price", "cost", "stock"], PRODUTOS);
-    await seedIfEmpty("pacotes", ["id", "nome", "aulas_inclusas", "preco", "validade_dias", "ativo"], PACOTES);
+    await run("INSERT OR IGNORE INTO _meta (key, value) VALUES ('solicitacao_prefix', 'SOL')");
+    await seedIfEmpty(
+      "tipos_servico",
+      ["id", "nome", "descricao", "area", "pede_visita_tecnica"],
+      TIPOS_SERVICO,
+    );
+    await seedIfEmpty(
+      "prestadores",
+      ["id", "name", "email", "area", "color"],
+      PRESTADORES,
+    );
+    await seedIfEmpty(
+      "clientes",
+      ["id", "name", "email", "phone", "endereco_padrao"],
+      CLIENTES,
+    );
+    // Configurações do piloto default (taxa de visita R$ 80).
+    const cfg = await get<{ count: number }>(
+      "SELECT COUNT(*) as count FROM configuracoes WHERE tenant_id = 'default'",
+    );
+    if ((cfg?.count ?? 0) === 0) {
+      await run(
+        `INSERT INTO configuracoes (tenant_id, nome, taxa_visita, validade_orcamento_dias)
+         VALUES ('default', 'Encanador Piloto', 80, 7)`,
+      );
+    }
   } catch {
     // Sample data must never fail a request; retry on the next one.
   }
 }
 
 /**
- * Seed de um tenant novo (cadastro): os mesmos professores, aulas,
- * produtos e pacotes de exemplo do piloto, com o tenant_id do novo tenant
- * e ids próprios (autoincremento). Idempotente: se o tenant já tem
- * professores, não faz nada.
+ * Seed de um tenant novo (cadastro): os mesmos tipos de serviço e
+ * técnicos de exemplo do piloto, com o tenant_id do novo tenant e ids
+ * próprios (autoincremento). Idempotente: se o tenant já tem
+ * prestadores, não faz nada.
  */
 export async function seedTenant(tenant: string): Promise<void> {
   const existing = await get<{ count: number }>(
-    "SELECT COUNT(*) as count FROM professores WHERE tenant_id = ?", [tenant],
+    "SELECT COUNT(*) as count FROM prestadores WHERE tenant_id = ?", [tenant],
   );
   if ((existing?.count ?? 0) > 0) return;
-  for (const [, name, email, title, color, comissao] of PROFESSORES) {
+  for (const [, nome, descricao, area, pedeVisita] of TIPOS_SERVICO) {
     await run(
-      "INSERT INTO professores (tenant_id, name, email, title, color, comissao_percent) VALUES (?, ?, ?, ?, ?, ?)",
-      [tenant, name, email, title, color, comissao],
+      `INSERT INTO tipos_servico (tenant_id, nome, descricao, area, pede_visita_tecnica)
+       VALUES (?, ?, ?, ?, ?)`,
+      [tenant, nome, descricao, area, pedeVisita],
     );
   }
-  for (const [, name, description, duration, price, capacidade, color, category] of AULAS) {
+  for (const [, name, email, area, color] of PRESTADORES) {
     await run(
-      "INSERT INTO aulas (tenant_id, name, description, duration, price, capacidade, color, category) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      [tenant, name, description, duration, price, capacidade, color, category],
+      "INSERT INTO prestadores (tenant_id, name, email, area, color) VALUES (?, ?, ?, ?, ?)",
+      [tenant, name, email, area, color],
     );
   }
-  for (const [, name, brand, category, price, cost, stock] of PRODUTOS) {
-    await run(
-      "INSERT INTO produtos (tenant_id, name, brand, category, price, cost, stock) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      [tenant, name, brand, category, price, cost, stock],
-    );
-  }
-  for (const [, nome, aulasInclusas, preco, validadeDias, ativo] of PACOTES) {
-    await run(
-      "INSERT INTO pacotes (tenant_id, nome, aulas_inclusas, preco, validade_dias, ativo) VALUES (?, ?, ?, ?, ?, ?)",
-      [tenant, nome, aulasInclusas, preco, validadeDias, ativo],
-    );
-  }
+  await run(
+    `INSERT OR IGNORE INTO configuracoes (tenant_id, nome, taxa_visita, validade_orcamento_dias)
+     VALUES (?, '', 80, 7)`,
+    [tenant],
+  );
   await run(
     "INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp) VALUES (?, '', '')",
     [tenant],
   );
 }
 
-export async function listProfessores(tenant: string): Promise<unknown[]> {
-  return query("SELECT * FROM professores WHERE tenant_id = ? ORDER BY name", [tenant]);
+export async function listPrestadores(tenant: string): Promise<unknown[]> {
+  return query("SELECT * FROM prestadores WHERE tenant_id = ? ORDER BY name", [tenant]);
 }

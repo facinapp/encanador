@@ -1,12 +1,6 @@
-/** Configurações do estúdio — horários, antecedência, lembretes, sinal e assinatura. */
+/** Configurações: taxa de visita, validade do orçamento, expediente, sinal. */
 import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
-
-interface DiaHorario {
-  aberto: boolean;
-  inicio: string;
-  fim: string;
-}
 
 interface Settings {
   nome: string;
@@ -14,208 +8,151 @@ interface Settings {
   endereco: string;
   antecedencia_minima_min: number;
   intervalo_min: number;
-  horarios: Record<string, DiaHorario>;
-  lembrete_janelas: number[];
+  taxa_visita: number;
+  validade_orcamento_dias: number;
   retorno_dias: number;
   sinal_tipo: string;
   sinal_valor: number;
-  assinatura_nome: string;
-  assinatura_preco: number;
-  assinatura_aulas_mes: number;
-  assinatura_ativo: boolean;
+  lembrete_janelas: number[];
+  horarios: Record<string, { aberto: boolean; inicio: string; fim: string }>;
   dias_semana: string[];
 }
 
-const DIAS = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
-
 export function SettingsView() {
-  const [settings, setSettings] = useState<Settings | null>(null);
+  const [s, setS] = useState<Settings | null>(null);
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
-  const [carregando, setCarregando] = useState(false);
 
   useEffect(() => {
     api<Settings>("GET", "/api/settings")
-      .then(setSettings)
+      .then(setS)
       .catch((e) => setErro(e.message));
   }, []);
 
   async function salvar() {
-    if (!settings) return;
+    if (!s) return;
     setErro("");
     setOk("");
-    setCarregando(true);
     try {
-      await api("PUT", "/api/settings", settings);
+      await api("PUT", "/api/settings", s);
       setOk("Configurações salvas.");
     } catch (e) {
       setErro((e as Error).message);
-    } finally {
-      setCarregando(false);
     }
   }
 
-  if (!settings) return <p style={{ color: "#57534C" }}>Carregando...</p>;
+  if (!s) return <p style={{ color: "#57534C" }}>Carregando...</p>;
 
   return (
     <div>
+      <h1 style={{ fontSize: 24, margin: "8px 0 16px" }}>Configurações</h1>
       {erro && <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>{erro}</p>}
       {ok && <p style={{ color: "#0D4F2F", background: "#E3F1EA", borderRadius: 12, padding: 12 }}>{ok}</p>}
 
-      <h3 style={{ fontSize: 18, margin: "8px 0 12px" }}>O estúdio</h3>
-      <label class="label" htmlFor="cfg-nome">Nome do estúdio</label>
-      <input id="cfg-nome" class="field" value={settings.nome} onInput={(e) => setSettings({ ...settings, nome: (e.target as HTMLInputElement).value })} />
-      <div style={{ marginTop: 12 }}>
-        <label class="label" htmlFor="cfg-wa">WhatsApp do estúdio</label>
-        <input id="cfg-wa" class="field" inputMode="tel" placeholder="(00) 00000-0000" value={settings.whatsapp} onInput={(e) => setSettings({ ...settings, whatsapp: (e.target as HTMLInputElement).value })} />
-      </div>
-      <div style={{ marginTop: 12 }}>
-        <label class="label" htmlFor="cfg-end">Endereço</label>
-        <input id="cfg-end" class="field" placeholder="Rua, número, bairro" value={settings.endereco} onInput={(e) => setSettings({ ...settings, endereco: (e.target as HTMLInputElement).value })} />
-      </div>
+      <label class="label" for="nome">Nome da empresa</label>
+      <input id="nome" class="field" value={s.nome} onInput={(e) => setS({ ...s, nome: (e.target as HTMLInputElement).value })} />
 
-      <h3 style={{ fontSize: 18, margin: "24px 0 12px" }}>Horários</h3>
-      {DIAS.map((dia, i) => {
-        const h = settings.horarios[String(i)] ?? { aberto: false, inicio: "07:00", fim: "21:00" };
+      <label class="label" for="whatsapp" style={{ marginTop: 16 }}>WhatsApp</label>
+      <input id="whatsapp" class="field" value={s.whatsapp} onInput={(e) => setS({ ...s, whatsapp: (e.target as HTMLInputElement).value })} />
+
+      <label class="label" for="taxa" style={{ marginTop: 16 }}>Taxa de visita (R$)</label>
+      <input
+        id="taxa"
+        class="field font-mono"
+        type="number"
+        value={s.taxa_visita}
+        onInput={(e) => setS({ ...s, taxa_visita: Number((e.target as HTMLInputElement).value) })}
+      />
+
+      <label class="label" for="validade" style={{ marginTop: 16 }}>Validade do orçamento (dias)</label>
+      <input
+        id="validade"
+        class="field font-mono"
+        type="number"
+        value={s.validade_orcamento_dias}
+        onInput={(e) => setS({ ...s, validade_orcamento_dias: Number((e.target as HTMLInputElement).value) })}
+      />
+
+      <label class="label" for="sinal_tipo" style={{ marginTop: 16 }}>Sinal na aprovação</label>
+      <select
+        id="sinal_tipo"
+        class="field"
+        value={s.sinal_tipo}
+        onChange={(e) => setS({ ...s, sinal_tipo: (e.target as HTMLSelectElement).value })}
+      >
+        <option value="nenhum">Nenhum</option>
+        <option value="fixo">Valor fixo</option>
+        <option value="percentual">Percentual</option>
+      </select>
+
+      {s.sinal_tipo !== "nenhum" && (
+        <>
+          <label class="label" for="sinal_valor" style={{ marginTop: 16 }}>
+            {s.sinal_tipo === "percentual" ? "Percentual (%)" : "Valor do sinal (R$)"}
+          </label>
+          <input
+            id="sinal_valor"
+            class="field font-mono"
+            type="number"
+            value={s.sinal_valor}
+            onInput={(e) => setS({ ...s, sinal_valor: Number((e.target as HTMLInputElement).value) })}
+          />
+        </>
+      )}
+
+      <label class="label" for="retorno" style={{ marginTop: 16 }}>Dias para "Hora de voltar"</label>
+      <input
+        id="retorno"
+        class="field font-mono"
+        type="number"
+        value={s.retorno_dias}
+        onInput={(e) => setS({ ...s, retorno_dias: Number((e.target as HTMLInputElement).value) })}
+      />
+
+      <h2 style={{ fontSize: 19, margin: "28px 0 12px" }}>Expediente</h2>
+      {(s.dias_semana ?? []).map((dia, i) => {
+        const h = s.horarios[String(i)] ?? { aberto: false, inicio: "07:00", fim: "18:00" };
         return (
-          <div key={i} class="card" style={{ marginBottom: 8, display: "flex", alignItems: "center", gap: 10 }}>
-            <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1, cursor: "pointer" }}>
+          <div key={i} style={{ marginBottom: 12, paddingBottom: 12, borderBottom: "1px solid #D4CEC2" }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 500 }}>
               <input
                 type="checkbox"
                 checked={h.aberto}
-                onChange={(e) => setSettings({
-                  ...settings,
-                  horarios: { ...settings.horarios, [String(i)]: { ...h, aberto: (e.target as HTMLInputElement).checked } },
-                })}
-                style={{ width: 20, height: 20, accentColor: "#12663D" }}
+                onChange={(e) => {
+                  const aberto = (e.target as HTMLInputElement).checked;
+                  setS({
+                    ...s,
+                    horarios: { ...s.horarios, [String(i)]: { ...h, aberto } },
+                  });
+                }}
               />
-              <span style={{ fontWeight: 600 }}>{dia}</span>
+              {dia}
             </label>
             {h.aberto && (
-              <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
                 <input
-                  class="field"
-                  style={{ width: 84, height: 44, padding: "0 8px", textAlign: "center" }}
+                  class="field font-mono"
                   value={h.inicio}
-                  onInput={(e) => setSettings({
-                    ...settings,
-                    horarios: { ...settings.horarios, [String(i)]: { ...h, inicio: (e.target as HTMLInputElement).value } },
+                  onInput={(e) => setS({
+                    ...s,
+                    horarios: { ...s.horarios, [String(i)]: { ...h, inicio: (e.target as HTMLInputElement).value } },
                   })}
                 />
-                <span style={{ color: "#57534C" }}>às</span>
                 <input
-                  class="field"
-                  style={{ width: 84, height: 44, padding: "0 8px", textAlign: "center" }}
+                  class="field font-mono"
                   value={h.fim}
-                  onInput={(e) => setSettings({
-                    ...settings,
-                    horarios: { ...settings.horarios, [String(i)]: { ...h, fim: (e.target as HTMLInputElement).value } },
+                  onInput={(e) => setS({
+                    ...s,
+                    horarios: { ...s.horarios, [String(i)]: { ...h, fim: (e.target as HTMLInputElement).value } },
                   })}
                 />
-              </span>
+              </div>
             )}
           </div>
         );
       })}
 
-      <div style={{ display: "flex", gap: 12, marginTop: 16 }}>
-        <div style={{ flex: 1 }}>
-          <label class="label" htmlFor="cfg-ant">Antecedência mínima (min)</label>
-          <input
-            id="cfg-ant" class="field" inputMode="numeric" type="number" min={0}
-            value={settings.antecedencia_minima_min}
-            onInput={(e) => setSettings({ ...settings, antecedencia_minima_min: Number((e.target as HTMLInputElement).value) })}
-          />
-        </div>
-        <div style={{ flex: 1 }}>
-          <label class="label" htmlFor="cfg-int">Intervalo entre aulas (min)</label>
-          <input
-            id="cfg-int" class="field" inputMode="numeric" type="number" min={15}
-            value={settings.intervalo_min}
-            onInput={(e) => setSettings({ ...settings, intervalo_min: Number((e.target as HTMLInputElement).value) })}
-          />
-        </div>
-      </div>
-
-      <h3 style={{ fontSize: 18, margin: "24px 0 12px" }}>Lembretes e retorno</h3>
-      <label class="label" htmlFor="cfg-jan">Lembretes antes da aula (minutos, separados por vírgula)</label>
-      <input
-        id="cfg-jan" class="field" placeholder="1440, 120"
-        value={settings.lembrete_janelas.join(", ")}
-        onInput={(e) => {
-          const nums = (e.target as HTMLInputElement).value.split(",").map((v) => Number(v.trim())).filter((n) => Number.isFinite(n));
-          setSettings({ ...settings, lembrete_janelas: nums });
-        }}
-      />
-      <div style={{ marginTop: 12 }}>
-        <label class="label" htmlFor="cfg-ret">Dias sem visita para entrar em "Hora de voltar"</label>
-        <input
-          id="cfg-ret" class="field" inputMode="numeric" type="number" min={1}
-          value={settings.retorno_dias}
-          onInput={(e) => setSettings({ ...settings, retorno_dias: Number((e.target as HTMLInputElement).value) })}
-        />
-      </div>
-
-      <h3 style={{ fontSize: 18, margin: "24px 0 12px" }}>Sinal via Pix</h3>
-      <label class="label" htmlFor="cfg-sinal-tipo">Tipo de sinal</label>
-      <select
-        id="cfg-sinal-tipo" class="field"
-        value={settings.sinal_tipo}
-        onChange={(e) => setSettings({ ...settings, sinal_tipo: (e.target as HTMLSelectElement).value })}
-      >
-        <option value="nenhum">Sem sinal</option>
-        <option value="fixo">Valor fixo (R$)</option>
-        <option value="percentual">Percentual do total (%)</option>
-      </select>
-      {settings.sinal_tipo !== "nenhum" && (
-        <div style={{ marginTop: 12 }}>
-          <label class="label" htmlFor="cfg-sinal-v">Valor do sinal</label>
-          <input
-            id="cfg-sinal-v" class="field" inputMode="decimal" type="number" min={0} step="0.01"
-            value={settings.sinal_valor}
-            onInput={(e) => setSettings({ ...settings, sinal_valor: Number((e.target as HTMLInputElement).value) })}
-          />
-        </div>
-      )}
-
-      <h3 style={{ fontSize: 18, margin: "24px 0 12px" }}>Assinatura do estúdio</h3>
-      <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", marginBottom: 12 }}>
-        <input
-          type="checkbox"
-          checked={settings.assinatura_ativo}
-          onChange={(e) => setSettings({ ...settings, assinatura_ativo: (e.target as HTMLInputElement).checked })}
-          style={{ width: 20, height: 20, accentColor: "#12663D" }}
-        />
-        <span style={{ fontWeight: 600 }}>Assinatura ativa</span>
-      </label>
-      <label class="label" htmlFor="cfg-ass-nome">Nome da assinatura</label>
-      <input
-        id="cfg-ass-nome" class="field" placeholder="Ex.: Mensal ilimitado"
-        value={settings.assinatura_nome}
-        onInput={(e) => setSettings({ ...settings, assinatura_nome: (e.target as HTMLInputElement).value })}
-      />
-      <div style={{ display: "flex", gap: 12, marginTop: 12 }}>
-        <div style={{ flex: 1 }}>
-          <label class="label" htmlFor="cfg-ass-p">Preço mensal (R$)</label>
-          <input
-            id="cfg-ass-p" class="field" inputMode="decimal" type="number" min={0} step="0.01"
-            value={settings.assinatura_preco}
-            onInput={(e) => setSettings({ ...settings, assinatura_preco: Number((e.target as HTMLInputElement).value) })}
-          />
-        </div>
-        <div style={{ flex: 1 }}>
-          <label class="label" htmlFor="cfg-ass-a">Aulas por mês</label>
-          <input
-            id="cfg-ass-a" class="field" inputMode="numeric" type="number" min={0}
-            value={settings.assinatura_aulas_mes}
-            onInput={(e) => setSettings({ ...settings, assinatura_aulas_mes: Number((e.target as HTMLInputElement).value) })}
-          />
-        </div>
-      </div>
-
-      <button class="btn-primary" style={{ marginTop: 24 }} disabled={carregando} onClick={salvar}>
-        {carregando ? "Salvando..." : "Salvar configurações"}
-      </button>
+      <button class="btn-primary" style={{ marginTop: 20 }} onClick={salvar}>Salvar</button>
     </div>
   );
 }

@@ -19,7 +19,7 @@ export const PRIVACIDADE_HTML = `<!doctype html>
     margin: 0;
     background: #F4F1EA;
     color: #181715;
-    font-family: Outfit, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-family: Outfit, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     line-height: 1.6;
   }
   main { max-width: 40rem; margin: 0 auto; padding: 2.5rem 1.25rem 3rem; }
@@ -43,28 +43,28 @@ export const PRIVACIDADE_HTML = `<!doctype html>
 <main>
   <p class="marca">facin.app</p>
   <h1>Política de Privacidade</h1>
-  <p>estudio.facin.app é a plataforma de agendamento e gestão para estúdios.</p>
+  <p>encanador.facin.app é a plataforma de pedidos, orçamentos e agenda para encanadores e eletricistas.</p>
 
   <h2>Dados que coletamos</h2>
   <ul>
-    <li><strong>Do aluno</strong>, que agenda uma aula: nome, telefone, agendamentos e aulas escolhidas.</li>
-    <li><strong>Do dono do estúdio:</strong> quando ele entra com a conta Google, nome e e-mail da conta Google; quando cria a conta com e-mail e senha, o e-mail informado.</li>
+    <li><strong>Do cliente</strong>, que pede um serviço: nome, telefone, endereço, descrição do problema e histórico de solicitações.</li>
+    <li><strong>Do dono da empresa:</strong> quando ele entra com a conta Google, nome e e-mail da conta Google; quando cria a conta com e-mail e senha, o e-mail informado.</li>
   </ul>
 
   <h2>Para que usamos os dados</h2>
-  <p>Usamos os dados para o agendamento, a lista de presença, o histórico de aulas e os lembretes.</p>
+  <p>Usamos os dados para a solicitação, o orçamento, a agenda de visitas e os avisos no WhatsApp do celular do dono.</p>
 
   <h2>Compartilhamento</h2>
   <p>Não vendemos os seus dados nem os compartilhamos com terceiros. Só o necessário para o aplicativo funcionar, a hospedagem na Cloudflare e o login via Google.</p>
 
   <h2>Exclusão dos dados</h2>
-  <p>Para pedir a exclusão dos seus dados, fale com o estúdio onde você agendou. Apagamos os dados do aluno (nome, telefone e histórico de agendamentos) em até 30 dias.</p>
+  <p>Para pedir a exclusão dos seus dados, fale com a empresa onde você pediu o serviço. Apagamos os dados do cliente (nome, telefone, endereço e histórico) em até 30 dias.</p>
 
   <h2>Contato</h2>
   <p><a href="mailto:usefacin@gmail.com">usefacin@gmail.com</a></p>
 
-  <p><a class="voltar" href="/">← Voltar para o agendamento</a></p>
-  <footer>estudio.facin.app. Agendamento e gestão para estúdios.</footer>
+  <p><a class="voltar" href="/">Voltar</a></p>
+  <footer>encanador.facin.app. Pedidos, orçamentos e agenda para encanadores e eletricistas.</footer>
 </main>
 </body>
 </html>`;

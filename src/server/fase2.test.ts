@@ -55,18 +55,18 @@ test("fase2: com PIN criado, rotas do dono sem token são 401; com token, 200", 
   assert.equal(me.body.iss, "pin");
   const tokenErrado = await req("/api/owner/resumo", undefined, { authorization: "Bearer token.invalido.aqui" });
   assert.equal(tokenErrado.res.status, 401);
-  // Rotas públicas seguem abertas mesmo com PIN.
-  const pub = await req("/api/public/aulas");
+  const pub = await req("/api/public/tipos-servico");
   assert.equal(pub.res.status, 200);
   const status = await req("/api/owner/status");
   assert.equal(status.body.hasPin, true);
 });
 
-test("fase2: configurações do estúdio — ler, salvar, validar horários", async () => {
+test("fase2: configurações — taxa de visita, validade, horários", async () => {
   const { req } = setup();
   const get = await req("/api/settings");
   assert.equal(get.res.status, 200);
-  assert.equal(get.body.antecedencia_minima_min, 60);
+  assert.equal(get.body.taxa_visita, 80);
+  assert.equal(get.body.validade_orcamento_dias, 7);
   assert.equal(get.body.horarios["0"].aberto, false);
   assert.equal(get.body.horarios["1"].inicio, "07:00");
   const bad = await req("/api/settings", {
@@ -76,11 +76,17 @@ test("fase2: configurações do estúdio — ler, salvar, validar horários", as
   assert.equal(bad.res.status, 400);
   const ok = await req("/api/settings", {
     method: "PUT",
-    body: JSON.stringify({ nome: "Estúdio Yoga Flor", whatsapp: "(81) 99999-0000", retorno_dias: 21 }),
+    body: JSON.stringify({
+      nome: "Hidráulica Norte", whatsapp: "(81) 99999-0000",
+      taxa_visita: 90, validade_orcamento_dias: 10, retorno_dias: 21,
+    }),
   });
   assert.equal(ok.res.status, 200);
-  assert.equal(ok.body.settings.nome, "Estúdio Yoga Flor");
+  assert.equal(ok.body.settings.nome, "Hidráulica Norte");
+  assert.equal(ok.body.settings.taxa_visita, 90);
+  assert.equal(ok.body.settings.validade_orcamento_dias, 10);
   assert.equal(ok.body.settings.retorno_dias, 21);
   const loja = await req("/api/public/loja");
-  assert.equal(loja.body.nome, "Estúdio Yoga Flor");
+  assert.equal(loja.body.nome, "Hidráulica Norte");
+  assert.equal(loja.body.taxa_visita, 90);
 });

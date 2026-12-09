@@ -1,12 +1,12 @@
-name = "facin-estudio"
+name = "facin-encanador"
 main = "src/server/index.ts"
 compatibility_date = "2025-04-01"
 compatibility_flags = ["nodejs_compat"]
 
 [[d1_databases]]
 binding = "DB"
-database_name = "db-estudio"
-database_id = "3847fe57-e3ca-482a-8e15-89c5038c73fd"
+database_name = "db-encanador"
+database_id = "PREENCHER_APOS_D1"
 
 # Staging (workers.dev) — piloto, sem dado real. As vars que precisam de
 # valor real do Tales (FACIN_PIX_CHAVE, FACIN_WHATSAPP, FACIN_OWNER_PIN,
@@ -14,8 +14,8 @@ database_id = "3847fe57-e3ca-482a-8e15-89c5038c73fd"
 # modo piloto e Pix/WhatsApp simplesmente não aparecem.
 [vars]
 FACIN_TENANT_ID = "default"
-FACIN_SHOP_NAME = "Estúdio Piloto"
-# Cloudflare Access (Zero Trust) — aplicação do estúdio AINDA NÃO EXISTE.
+FACIN_SHOP_NAME = "Encanador Piloto"
+# Cloudflare Access (Zero Trust) — aplicação do encanador AINDA NÃO EXISTE.
 # Será criada depois do deploy do staging (time facin, destinos
 # /api/owner/* + /painel*, Google + One-time PIN). Até lá, o placeholder
 # abaixo conta como "Access não configurado" (ver lib/access.ts e
@@ -24,7 +24,7 @@ FACIN_SHOP_NAME = "Estúdio Piloto"
 CF_ACCESS_TEAM_DOMAIN = "facin.cloudflareaccess.com"
 CF_ACCESS_AUD = "PREENCHER_APOS_ACCESS"
 
-# Serve o SPA (dist/) — /agendar cai no index.html via SPA fallback;
+# Serve o SPA (dist/) — /solicitar cai no index.html via SPA fallback;
 # /api/* e /privacidade vão para o Worker primeiro.
 [assets]
 directory = "./dist"

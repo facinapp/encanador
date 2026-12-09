@@ -1,18 +1,19 @@
 import { render } from "preact";
 import { App } from "./app";
-import { Agendar } from "./public/agendar";
+import { Solicitar } from "./public/agendar";
 import { Landing } from "./public/landing";
 import { Vitrine } from "./public/vitrine";
 import "./styles.css";
 
-// Superfícies (Fase 1 + 2 + 3):
-//   /          landing do estúdio (vitrine + agendamento)
-//   /agendar   agenda pública em 3 passos
-//   /p/<slug>  página pública de um estúdio (um link por empresa)
-//   /painel    painel do dono (PIN na primeira entrada; modo piloto aberto)
+// Superfícies:
+//   /            landing do encanador (vitrine + pedido)
+//   /solicitar   solicitação pública em 3 passos
+//   /agendar     alias de /solicitar (compat)
+//   /p/<slug>    página pública de uma empresa (um link por empresa)
+//   /painel      painel do dono (PIN na primeira entrada; modo piloto aberto)
 const path = window.location.pathname;
-if (path.startsWith("/agendar")) {
-  render(<Agendar />, document.getElementById("app")!);
+if (path.startsWith("/solicitar") || path.startsWith("/agendar")) {
+  render(<Solicitar />, document.getElementById("app")!);
 } else if (path.startsWith("/p/")) {
   render(<Vitrine />, document.getElementById("app")!);
 } else if (path === "/" || path === "") {
