@@ -6,7 +6,7 @@ compatibility_flags = ["nodejs_compat"]
 [[d1_databases]]
 binding = "DB"
 database_name = "db-encanador"
-database_id = "PREENCHER_APOS_D1"
+database_id = "1dbe7906-7a4f-440e-93fd-7ea129a4d60f"
 
 # Staging (workers.dev) — piloto, sem dado real. As vars que precisam de
 # valor real do Tales (FACIN_PIX_CHAVE, FACIN_WHATSAPP, FACIN_OWNER_PIN,
@@ -22,7 +22,7 @@ FACIN_SHOP_NAME = "Encanador Piloto"
 # lib/auth.ts) e o painel segue em modo piloto aberto até o PIN existir.
 # NUNCA inventar um AUD: cada aplicação tem o seu, criado no dashboard.
 CF_ACCESS_TEAM_DOMAIN = "facin.cloudflareaccess.com"
-CF_ACCESS_AUD = "PREENCHER_APOS_ACCESS"
+CF_ACCESS_AUD = "c2e87f1bd00f017b5a35cc4d29d2e9c00526a932544f1a8c9cf8880937065e95"
 
 # Serve o SPA (dist/) — /solicitar cai no index.html via SPA fallback;
 # /api/* e /privacidade vão para o Worker primeiro.
