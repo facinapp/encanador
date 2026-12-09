@@ -1,6 +1,6 @@
-/** Painel do dono — hoje, aulas, alunos e caixa (navegação inferior, 4 abas). */
+/** Painel do dono — hoje (visitas), solicitações, clientes e caixa. */
 import { useEffect, useState } from "preact/hooks";
-import { api, getToken, setToken, type Agendamento, type Aula, type Professor, type Aluno, type Produto, type Pacote, type FilaItem } from "./api";
+import { api, getToken, setToken, type Solicitacao, type Cliente, type Prestador, type FilaItem, type Orcamento } from "./api";
 import { LoginView } from "./components/login-view";
 import { SettingsView } from "./components/settings-view";
 import { MessagesView } from "./components/messages-view";
@@ -14,18 +14,20 @@ function hojeISO(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-function statusPill(status: string): { bg: string; color: string; label: string } {
+function statusPill(status: string): { bg: string; color: string; border?: string; label: string } {
   switch (status) {
-    case "agendado": return { bg: "#FBF0D9", color: "#78440A", label: "Agendado" };
-    case "confirmado": return { bg: "#E3F1EA", color: "#0D4F2F", label: "Confirmado" };
-    case "concluido": return { bg: "#E3F1EA", color: "#0D4F2F", label: "Concluído" };
-    case "cancelado": return { bg: "#FBE6E4", color: "#8B1D1D", label: "Cancelado" };
-    case "lista_espera": return { bg: "#E7E2D7", color: "#4A4640", label: "Lista de espera" };
+    case "solicitada": return { bg: "#FBF0D9", color: "#78440A", border: "#D6A146", label: "Solicitada" };
+    case "orcamento_enviado": return { bg: "#FBF0D9", color: "#78440A", border: "#D6A146", label: "Orçamento enviado" };
+    case "aprovada": return { bg: "#E3F1EA", color: "#0D4F2F", label: "Aprovada" };
+    case "visita_agendada": return { bg: "#E3F1EA", color: "#0D4F2F", label: "Visita agendada" };
+    case "concluida": return { bg: "#E3F1EA", color: "#0D4F2F", label: "Concluída" };
+    case "cancelada": return { bg: "#FBE6E4", color: "#8B1D1D", border: "#C8524B", label: "Cancelada" };
+    case "recusada": return { bg: "#FBE6E4", color: "#8B1D1D", border: "#C8524B", label: "Recusada" };
     default: return { bg: "#E7E2D7", color: "#4A4640", label: status };
   }
 }
 
-type Aba = "hoje" | "aulas" | "alunos" | "caixa" | "mensagens" | "config";
+type Aba = "hoje" | "solicitacoes" | "clientes" | "caixa" | "mensagens" | "config";
 
 export function App() {
   const [logado, setLogado] = useState(false);
@@ -35,7 +37,7 @@ export function App() {
   useEffect(() => {
     const token = getToken();
     if (!token) {
-      api<{ hasPin: boolean }>("GET", "/api/owner/status")
+      api<{ hasPin: boolean; accessConfigured?: boolean }>("GET", "/api/owner/status")
         .then((s) => {
           if (!s.hasPin && !s.accessConfigured) setLogado(true);
           setChecando(false);
@@ -51,7 +53,7 @@ export function App() {
   if (!logado) return <LoginView onLogin={() => setLogado(true)} />;
 
   return (
-    <div style={{ maxWidth: 480, margin: "0 auto", padding: "20px 20px 96px" }}>
+    <div style={{ maxWidth: 480, margin: "0 auto", padding: "20px 20px 96px", minHeight: "100dvh" }}>
       <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 0" }}>
         <p style={{ margin: 0, fontWeight: 700, fontSize: 24, color: "#12663D" }}>facin</p>
         <div style={{ display: "flex", gap: 8 }}>
@@ -72,8 +74,8 @@ export function App() {
       </header>
 
       {aba === "hoje" && <Hoje />}
-      {aba === "aulas" && <AulasTab />}
-      {aba === "alunos" && <AlunosTab />}
+      {aba === "solicitacoes" && <SolicitacoesTab />}
+      {aba === "clientes" && <ClientesTab />}
       {aba === "caixa" && <CaixaTab />}
       {aba === "mensagens" && <MessagesView />}
       {aba === "config" && <SettingsView />}
@@ -81,23 +83,25 @@ export function App() {
       <nav
         style={{
           position: "fixed", left: 0, right: 0, bottom: 0, background: "#FAF8F4",
-          borderTop: "1px solid #D4CEC2", display: "flex", zIndex: 10,
+          borderTop: "1px solid #D4CEC2", display: "flex", zIndex: 10, height: 64,
         }}
       >
-        {(["hoje", "aulas", "alunos", "caixa"] as Aba[]).map((t) => (
+        {([
+          ["hoje", "Hoje"],
+          ["solicitacoes", "Pedidos"],
+          ["clientes", "Clientes"],
+          ["caixa", "Caixa"],
+        ] as [Aba, string][]).map(([t, label]) => (
           <button
             key={t}
             style={{
-              flex: 1, height: 64, border: "none", cursor: "pointer",
+              flex: 1, height: 64, border: "none", cursor: "pointer", minWidth: 48,
               background: "none", color: aba === t ? "#12663D" : "#57534C",
-              fontWeight: aba === t ? 700 : 500, fontSize: 14,
+              fontWeight: aba === t ? 700 : 500, fontSize: 14, fontFamily: "inherit",
             }}
             onClick={() => setAba(t)}
           >
-            {t === "hoje" && "Hoje"}
-            {t === "aulas" && "Aulas"}
-            {t === "alunos" && "Alunos"}
-            {t === "caixa" && "Caixa"}
+            {label}
           </button>
         ))}
       </nav>
@@ -108,24 +112,25 @@ export function App() {
 function Hoje() {
   const [data, setData] = useState(hojeISO());
   const [resumo, setResumo] = useState<null | {
-    total: number; por_status: Record<string, number>; receita: number; proximos: Agendamento[];
+    total_visitas: number; receita: number; solicitacoes_abertas: number;
+    visitas: Array<{
+      id: number; identifier: string; tipo: string; start_time: string; end_time: string;
+      endereco: string; status: string; prestador_name: string; cliente_name: string; tipo_servico_nome: string;
+    }>;
   }>(null);
   const [fila, setFila] = useState<FilaItem[]>([]);
   const [retorno, setRetorno] = useState<Array<{
-    aluno_id: number; aluno_name: string; aluno_phone: string;
-    ultima_visita: string; dias_sem_visita: number; mensagem: string; whatsapp_link: string;
+    cliente_id: number; cliente_name: string; cliente_phone: string;
+    dias_sem_visita: number; mensagem: string; whatsapp_link: string; motivo: string;
   }>>([]);
   const [erro, setErro] = useState("");
-  const [forma, setForma] = useState<Record<number, string>>({});
 
   async function carregar(d: string) {
     try {
-      const r = await api<{ total: number; por_status: Record<string, number>; receita: number; proximos: Agendamento[] }>(
-        "GET", `/api/owner/resumo?data=${d}`,
-      );
+      const r = await api<NonNullable<typeof resumo>>("GET", `/api/owner/resumo?data=${d}`);
       setResumo(r);
       const f = await api<{ fila: FilaItem[] }>("GET", "/api/lembretes");
-      setFila(f.fila);
+      setFila(f.fila.filter((x) => x.status === "pendente"));
       const ret = await api<{ lista: typeof retorno }>("GET", "/api/retencao/retorno");
       setRetorno(ret.lista);
     } catch (e) {
@@ -134,21 +139,6 @@ function Hoje() {
   }
 
   useEffect(() => { carregar(data); }, [data]);
-
-  async function mudarStatus(id: number, status: string) {
-    try {
-      const body: Record<string, unknown> = { status };
-      if (status === "concluido") {
-        const f = forma[id];
-        if (!f) { setErro("Escolha a forma de pagamento para concluir."); return; }
-        body.forma_pagamento = f;
-      }
-      await api("PATCH", `/api/owner/agendamentos/${id}/status`, body);
-      await carregar(data);
-    } catch (e) {
-      setErro((e as Error).message);
-    }
-  }
 
   async function marcarEnviado(id: number) {
     try {
@@ -167,340 +157,377 @@ function Hoje() {
           value={formatDateInput(data)}
           onChange={(v) => {
             const iso = parseDateInput(v);
-            if (iso) { setData(iso); }
+            if (iso) setData(iso);
           }}
         />
       </div>
       {erro && <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>{erro}</p>}
       {resumo && (
         <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
-          <div class="card" style={{ flex: 1, textAlign: "center" }}>
-            <p class="font-mono" style={{ margin: 0, fontSize: 24, fontWeight: 700 }}>{resumo.total}</p>
-            <p style={{ margin: 0, color: "#57534C", fontSize: 13 }}>aulas no dia</p>
+          <div style={{ flex: 1, textAlign: "center", padding: 12, background: "#FAF8F4", borderRadius: 12, border: "1px solid #D4CEC2" }}>
+            <p class="font-mono" style={{ margin: 0, fontSize: 24, fontWeight: 700 }}>{resumo.total_visitas}</p>
+            <p style={{ margin: 0, color: "#57534C", fontSize: 13 }}>visitas</p>
           </div>
-          <div class="card" style={{ flex: 1, textAlign: "center" }}>
-            <p class="font-mono" style={{ margin: 0, fontSize: 24, fontWeight: 700 }}>{formatBRL(resumo.receita)}</p>
-            <p style={{ margin: 0, color: "#57534C", fontSize: 13 }}>receita do dia</p>
+          <div style={{ flex: 1, textAlign: "center", padding: 12, background: "#FAF8F4", borderRadius: 12, border: "1px solid #D4CEC2" }}>
+            <p class="font-mono" style={{ margin: 0, fontSize: 24, fontWeight: 700 }}>{resumo.solicitacoes_abertas}</p>
+            <p style={{ margin: 0, color: "#57534C", fontSize: 13 }}>pedidos abertos</p>
           </div>
         </div>
       )}
 
-      <h2 style={{ fontSize: 18, margin: "20px 0 12px" }}>Próximas aulas</h2>
-      {resumo?.proximos.length === 0 && <p style={{ color: "#57534C" }}>Nada agendado neste dia.</p>}
-      {resumo?.proximos.map((b) => {
-        const pill = statusPill(b.status);
-        return (
-          <div key={b.id} class="card" style={{ marginBottom: 12 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-              <p style={{ margin: 0, fontWeight: 600 }}>{b.aluno_name}</p>
-              <span class="pill" style={{ background: pill.bg, color: pill.color }}>{pill.label}</span>
-            </div>
-            <p style={{ margin: "6px 0 0", color: "#4A4640", fontSize: 14 }}>
-              {b.aula_name} com {b.professor_name}
-            </p>
-            <p class="font-mono" style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>
-              {b.start_time} às {b.end_time} · {formatBRL(b.total)}
-              {b.credito_origem !== "avulso" ? ` · ${b.credito_origem}` : ""}
-            </p>
-            <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 13 }}>Código {b.identifier}</p>
-            {b.sinal_status === "pendente" && (
-              <p style={{ margin: "8px 0 0", color: "#78440A", background: "#FBF0D9", borderRadius: 8, padding: "8px 10px", fontSize: 14 }}>
-                Sinal de {formatBRL(b.sinal_valor)} aguardando confirmação.
-                <button
-                  style={{ background: "none", border: "none", color: "#78440A", fontWeight: 700, marginLeft: 8, cursor: "pointer" }}
-                  onClick={async () => {
-                    await api("POST", `/api/owner/agendamentos/${b.id}/sinal-confirmado`);
-                    await carregar(data);
-                  }}
-                >
-                  Confirmar recebimento
-                </button>
-              </p>
-            )}
-            <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
-              {b.status === "agendado" && (
-                <button class="btn-secondary" style={{ height: 44, flex: 1 }} onClick={() => mudarStatus(b.id, "confirmado")}>
-                  Confirmar
-                </button>
-              )}
-              {b.status === "confirmado" && (
-                <>
-                  <select
-                    class="field"
-                    style={{ height: 44, flex: 1 }}
-                    value={forma[b.id] ?? ""}
-                    onChange={(e) => setForma({ ...forma, [b.id]: (e.target as HTMLSelectElement).value })}
-                  >
-                    <option value="">Pagamento...</option>
-                    <option value="pix">Pix</option>
-                    <option value="dinheiro">Dinheiro</option>
-                    <option value="cartao">Cartão</option>
-                  </select>
-                  <button class="btn-primary" style={{ height: 44, flex: 1 }} onClick={() => mudarStatus(b.id, "concluido")}>
-                    Concluir
-                  </button>
-                </>
-              )}
-              {(b.status === "agendado" || b.status === "confirmado") && (
-                <button class="btn-secondary" style={{ height: 44, flex: 1 }} onClick={() => mudarStatus(b.id, "cancelado")}>
-                  Cancelar
-                </button>
-              )}
-            </div>
+      <h2 style={{ fontSize: 19, margin: "20px 0 12px" }}>Visitas do dia</h2>
+      {resumo?.visitas.length === 0 && <p style={{ color: "#57534C" }}>Nenhuma visita neste dia.</p>}
+      {resumo?.visitas.map((v) => (
+        <div key={v.id} style={{ marginBottom: 12, paddingBottom: 12, borderBottom: "1px solid #D4CEC2" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+            <p style={{ margin: 0, fontWeight: 600 }}>{v.cliente_name}</p>
+            <span class="font-mono" style={{ fontWeight: 500 }}>{v.start_time}</span>
           </div>
-        );
-      })}
-
-      <h2 style={{ fontSize: 18, margin: "24px 0 12px" }}>Confirmar hoje</h2>
-      {fila.filter((f) => f.tipo === "confirmacao" && f.status === "pendente").length === 0 && (
-        <p style={{ color: "#57534C" }}>Nada para confirmar agora.</p>
-      )}
-      {fila.filter((f) => f.tipo === "confirmacao" && f.status === "pendente").map((f) => (
-        <div key={f.id} class="card" style={{ marginBottom: 12 }}>
-          <p style={{ margin: 0, fontWeight: 600 }}>{f.aluno_name} — {f.identifier}</p>
-          <p style={{ margin: "6px 0", color: "#4A4640", fontSize: 14 }}>{f.mensagem}</p>
-          <div style={{ display: "flex", gap: 8 }}>
-            <a href={f.whatsapp_link} target="_blank" rel="noreferrer" class="btn-primary" style={{ textDecoration: "none", height: 44, flex: 1 }}>
-              Enviar no WhatsApp
-            </a>
-            <button class="btn-secondary" style={{ height: 44, flex: 1 }} onClick={() => marcarEnviado(f.id)}>
-              Marcar enviado
-            </button>
-          </div>
-        </div>
-      ))}
-
-      <h2 style={{ fontSize: 18, margin: "24px 0 12px" }}>Lembretes para enviar</h2>
-      {fila.filter((f) => f.tipo === "lembrete" && f.status === "pendente").length === 0 && (
-        <p style={{ color: "#57534C" }}>Nenhum lembrete pendente.</p>
-      )}
-      {fila.filter((f) => f.tipo === "lembrete" && f.status === "pendente").map((f) => (
-        <div key={f.id} class="card" style={{ marginBottom: 12 }}>
-          <p style={{ margin: 0, fontWeight: 600 }}>{f.aluno_name} — {f.identifier}</p>
-          <p style={{ margin: "6px 0", color: "#4A4640", fontSize: 14 }}>{f.mensagem}</p>
-          <div style={{ display: "flex", gap: 8 }}>
-            <a href={f.whatsapp_link} target="_blank" rel="noreferrer" class="btn-primary" style={{ textDecoration: "none", height: 44, flex: 1 }}>
-              Enviar no WhatsApp
-            </a>
-            <button class="btn-secondary" style={{ height: 44, flex: 1 }} onClick={() => marcarEnviado(f.id)}>
-              Marcar enviado
-            </button>
-          </div>
-        </div>
-      ))}
-
-      <h2 style={{ fontSize: 18, margin: "24px 0 12px" }}>Hora de voltar</h2>
-      {retorno.length === 0 && <p style={{ color: "#57534C" }}>Ninguém sumido por aqui.</p>}
-      {retorno.map((r) => (
-        <div key={r.aluno_id} class="card" style={{ marginBottom: 12 }}>
-          <p style={{ margin: 0, fontWeight: 600 }}>{r.aluno_name}</p>
-          <p style={{ margin: "4px 0", color: "#4A4640", fontSize: 14 }}>
-            Última visita {formatDateInput(r.ultima_visita)} · {r.dias_sem_visita} dias sem aparecer
+          <p style={{ margin: "6px 0 0", color: "#4A4640", fontSize: 14 }}>
+            {v.tipo === "tecnica" ? "Visita técnica" : "Execução"} · {v.tipo_servico_nome} · {v.prestador_name}
           </p>
-          <p style={{ margin: "4px 0", color: "#4A4640", fontSize: 14 }}>{r.mensagem}</p>
-          <a href={r.whatsapp_link} target="_blank" rel="noreferrer" class="btn-primary" style={{ textDecoration: "none", height: 44 }}>
-            Chamar no WhatsApp
-          </a>
+          <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 13 }}>{v.endereco}</p>
+        </div>
+      ))}
+
+      <h2 style={{ fontSize: 19, margin: "24px 0 12px" }}>WhatsApp para enviar</h2>
+      {fila.length === 0 && <p style={{ color: "#57534C" }}>Fila vazia.</p>}
+      {fila.map((f) => (
+        <div key={f.id} style={{ marginBottom: 12, paddingBottom: 12, borderBottom: "1px solid #D4CEC2" }}>
+          <p style={{ margin: 0, fontWeight: 600 }}>{f.cliente_name} · {f.tipo}</p>
+          <p style={{ margin: "6px 0", color: "#4A4640", fontSize: 14, whiteSpace: "pre-wrap" }}>{f.mensagem}</p>
+          <div style={{ display: "flex", gap: 8 }}>
+            {f.whatsapp_link && (
+              <a class="btn-primary" style={{ textDecoration: "none", height: 40 }} href={f.whatsapp_link} target="_blank" rel="noreferrer">
+                Abrir WhatsApp
+              </a>
+            )}
+            <button class="btn-secondary" style={{ height: 40 }} onClick={() => marcarEnviado(f.id)}>Marquei enviado</button>
+          </div>
+        </div>
+      ))}
+
+      <h2 style={{ fontSize: 19, margin: "24px 0 12px" }}>Hora de voltar</h2>
+      {retorno.length === 0 && <p style={{ color: "#57534C" }}>Ninguém na lista agora.</p>}
+      {retorno.map((r) => (
+        <div key={r.cliente_id} style={{ marginBottom: 12, paddingBottom: 12, borderBottom: "1px solid #D4CEC2" }}>
+          <p style={{ margin: 0, fontWeight: 600 }}>{r.cliente_name}</p>
+          <p style={{ margin: "4px 0", color: "#57534C", fontSize: 13 }}>
+            {r.motivo === "orcamento_parado" ? "Orçamento parado" : `${r.dias_sem_visita} dias sem serviço`}
+          </p>
+          {r.whatsapp_link && (
+            <a class="btn-secondary" style={{ textDecoration: "none", height: 40, marginTop: 8 }} href={r.whatsapp_link} target="_blank" rel="noreferrer">
+              Abrir WhatsApp
+            </a>
+          )}
         </div>
       ))}
     </div>
   );
 }
 
-function AulasTab() {
-  const [aulas, setAulas] = useState<Aula[]>([]);
-  const [professores, setProfessores] = useState<Professor[]>([]);
-  const [produtos, setProdutos] = useState<Produto[]>([]);
-  const [pacotes, setPacotes] = useState<Pacote[]>([]);
+function SolicitacoesTab() {
+  const [lista, setLista] = useState<Solicitacao[]>([]);
+  const [selecionada, setSelecionada] = useState<number | null>(null);
+  const [detalhe, setDetalhe] = useState<null | (Solicitacao & {
+    orcamentos: Orcamento[];
+    visitas: Array<{ id: number; tipo: string; scheduled_date: string; start_time: string; prestador_name: string }>;
+  })>(null);
+  const [prestadores, setPrestadores] = useState<Prestador[]>([]);
   const [erro, setErro] = useState("");
-  const [novaAula, setNovaAula] = useState({ name: "", description: "", duration: 60, price: 45, capacidade: 12 });
+  const [forma, setForma] = useState("pix");
+  const [itemDesc, setItemDesc] = useState("Mão de obra");
+  const [itemQtd, setItemQtd] = useState(1);
+  const [itemValor, setItemValor] = useState(150);
+  const [itemTipo, setItemTipo] = useState<"mao_de_obra" | "material">("mao_de_obra");
+  const [visitaPrestador, setVisitaPrestador] = useState(0);
+  const [visitaData, setVisitaData] = useState(hojeISO());
+  const [visitaHora, setVisitaHora] = useState("09:00");
+  const [visitaTipo, setVisitaTipo] = useState<"tecnica" | "execucao">("tecnica");
+  const [waLink, setWaLink] = useState("");
 
   async function carregar() {
-    try {
-      const a = await api<{ aulas: Aula[] }>("GET", "/api/owner/aulas");
-      setAulas(a.aulas);
-      const p = await api<{ professores: Professor[] }>("GET", "/api/owner/professores");
-      setProfessores(p.professores);
-      const pr = await api<{ produtos: Produto[] }>("GET", "/api/owner/produtos");
-      setProdutos(pr.produtos);
-      const pc = await api<{ pacotes: Pacote[] }>("GET", "/api/owner/pacotes");
-      setPacotes(pc.pacotes);
-    } catch (e) {
-      setErro((e as Error).message);
-    }
+    const r = await api<{ solicitacoes: Solicitacao[] }>("GET", "/api/owner/solicitacoes");
+    setLista(r.solicitacoes);
+    const p = await api<{ prestadores: Prestador[] }>("GET", "/api/owner/prestadores");
+    setPrestadores(p.prestadores);
+    if (p.prestadores[0]) setVisitaPrestador(p.prestadores[0].id);
   }
 
-  useEffect(() => { carregar(); }, []);
+  useEffect(() => { carregar().catch((e) => setErro(e.message)); }, []);
 
-  async function criarAula() {
-    setErro("");
+  async function abrir(id: number) {
+    setSelecionada(id);
+    setWaLink("");
+    const d = await api<NonNullable<typeof detalhe>>("GET", `/api/owner/solicitacoes/${id}`);
+    setDetalhe(d);
+  }
+
+  async function mudarStatus(status: string) {
+    if (!selecionada) return;
     try {
-      await api("POST", "/api/owner/aulas", { ...novaAula, color: "#12663D", category: "aula" });
-      setNovaAula({ name: "", description: "", duration: 60, price: 45, capacidade: 12 });
+      const body: Record<string, unknown> = { status };
+      if (status === "concluida") body.forma_pagamento = forma;
+      await api("PATCH", `/api/owner/solicitacoes/${selecionada}/status`, body);
+      await abrir(selecionada);
       await carregar();
     } catch (e) {
       setErro((e as Error).message);
     }
   }
 
+  async function criarOrcamento() {
+    if (!selecionada) return;
+    try {
+      const r = await api<{ orcamento: Orcamento }>("POST", "/api/owner/orcamentos", {
+        solicitacao_id: selecionada,
+        itens: [{ descricao: itemDesc, quantidade: itemQtd, valor_unitario: itemValor, tipo: itemTipo }],
+      });
+      const env = await api<{ whatsapp_link: string }>("POST", `/api/owner/orcamentos/${r.orcamento.id}/enviar`);
+      setWaLink(env.whatsapp_link || "");
+      await abrir(selecionada);
+      await carregar();
+    } catch (e) {
+      setErro((e as Error).message);
+    }
+  }
+
+  async function responder(orcamentoId: number, resposta: "aprovado" | "recusado") {
+    try {
+      await api("POST", `/api/owner/orcamentos/${orcamentoId}/responder`, {
+        resposta, pedir_sinal: resposta === "aprovado",
+      });
+      if (selecionada) await abrir(selecionada);
+      await carregar();
+    } catch (e) {
+      setErro((e as Error).message);
+    }
+  }
+
+  async function agendarVisita() {
+    if (!selecionada) return;
+    try {
+      await api("POST", "/api/owner/visitas", {
+        solicitacao_id: selecionada,
+        prestador_id: visitaPrestador,
+        tipo: visitaTipo,
+        data: visitaData,
+        hora: visitaHora,
+      });
+      await abrir(selecionada);
+      await carregar();
+    } catch (e) {
+      setErro((e as Error).message);
+    }
+  }
+
+  if (detalhe && selecionada) {
+    const pill = statusPill(detalhe.status);
+    return (
+      <div>
+        <button class="btn-secondary" style={{ width: "auto", height: 40, padding: "0 12px" }} onClick={() => { setSelecionada(null); setDetalhe(null); }}>
+          Voltar
+        </button>
+        {erro && <p style={{ color: "#8B1D1D", marginTop: 12 }}>{erro}</p>}
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 16 }}>
+          <h1 style={{ fontSize: 24, margin: 0 }} class="font-mono">{detalhe.identifier}</h1>
+          <span class="pill" style={{ background: pill.bg, color: pill.color, border: pill.border ? `1px solid ${pill.border}` : undefined }}>{pill.label}</span>
+        </div>
+        <p style={{ margin: "8px 0 0", fontWeight: 600 }}>{detalhe.cliente_name}</p>
+        <p style={{ margin: "4px 0 0", color: "#4A4640", fontSize: 14 }}>{detalhe.tipo_servico_nome}</p>
+        <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>{detalhe.endereco}</p>
+        <p style={{ margin: "8px 0 0", color: "#4A4640", fontSize: 14 }}>{detalhe.descricao_problema}</p>
+        {detalhe.taxa_visita_cobrada > 0 && (
+          <p style={{ margin: "8px 0 0", color: "#57534C", fontSize: 13 }}>
+            Taxa de visita cobrada: {formatBRL(detalhe.taxa_visita_cobrada)}
+            {detalhe.taxa_visita_abatida > 0 ? ` · abatida ${formatBRL(detalhe.taxa_visita_abatida)}` : ""}
+          </p>
+        )}
+        {detalhe.total > 0 && (
+          <p class="font-mono" style={{ margin: "8px 0 0", fontWeight: 700, fontSize: 19 }}>{formatBRL(detalhe.total)}</p>
+        )}
+
+        <h2 style={{ fontSize: 19, margin: "24px 0 12px" }}>Orçamento</h2>
+        {detalhe.orcamentos?.map((o) => (
+          <div key={o.id} style={{ marginBottom: 12, paddingBottom: 12, borderBottom: "1px solid #D4CEC2" }}>
+            <p style={{ margin: 0, fontWeight: 600 }}>
+              {formatBRL(o.total)}
+              {o.taxa_visita_abatimento > 0 ? ` (abatimento ${formatBRL(o.taxa_visita_abatimento)})` : ""}
+            </p>
+            <p style={{ margin: "4px 0", color: "#57534C", fontSize: 13 }}>Status: {o.status} · válido até {o.validade_ate.split("-").reverse().join("/")}</p>
+            {o.status === "enviado" && (
+              <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                <button class="btn-primary" style={{ height: 40 }} onClick={() => responder(o.id, "aprovado")}>Aprovado</button>
+                <button class="btn-secondary" style={{ height: 40 }} onClick={() => responder(o.id, "recusado")}>Recusado</button>
+              </div>
+            )}
+          </div>
+        ))}
+        {["solicitada", "orcamento_enviado"].includes(detalhe.status) && (
+          <div style={{ marginTop: 12 }}>
+            <label class="label" for="itemDesc">Item</label>
+            <input id="itemDesc" class="field" value={itemDesc} onInput={(e) => setItemDesc((e.target as HTMLInputElement).value)} />
+            <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+              <input class="field font-mono" type="number" value={itemQtd} onInput={(e) => setItemQtd(Number((e.target as HTMLInputElement).value))} />
+              <input class="field font-mono" type="number" value={itemValor} onInput={(e) => setItemValor(Number((e.target as HTMLInputElement).value))} />
+            </div>
+            <select class="field" style={{ marginTop: 8 }} value={itemTipo} onChange={(e) => setItemTipo((e.target as HTMLSelectElement).value as "mao_de_obra" | "material")}>
+              <option value="mao_de_obra">Mão de obra</option>
+              <option value="material">Material</option>
+            </select>
+            <button class="btn-primary" style={{ marginTop: 12 }} onClick={criarOrcamento}>Criar e enviar orçamento</button>
+            {waLink && (
+              <a class="btn-secondary" style={{ textDecoration: "none", marginTop: 8 }} href={waLink} target="_blank" rel="noreferrer">
+                Abrir WhatsApp do orçamento
+              </a>
+            )}
+          </div>
+        )}
+
+        <h2 style={{ fontSize: 19, margin: "24px 0 12px" }}>Agenda de visita</h2>
+        {detalhe.visitas?.map((v) => (
+          <p key={v.id} style={{ margin: "0 0 8px", color: "#4A4640", fontSize: 14 }}>
+            {v.tipo === "tecnica" ? "Técnica" : "Execução"} · {v.scheduled_date.split("-").reverse().join("/")} {v.start_time} · {v.prestador_name}
+          </p>
+        ))}
+        {!["concluida", "cancelada", "recusada"].includes(detalhe.status) && (
+          <div>
+            <select class="field" value={visitaTipo} onChange={(e) => setVisitaTipo((e.target as HTMLSelectElement).value as "tecnica" | "execucao")}>
+              <option value="tecnica">Visita técnica</option>
+              <option value="execucao">Visita de execução</option>
+            </select>
+            <select class="field" style={{ marginTop: 8 }} value={visitaPrestador} onChange={(e) => setVisitaPrestador(Number((e.target as HTMLSelectElement).value))}>
+              {prestadores.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+            <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+              <input class="field font-mono" value={visitaData} onInput={(e) => setVisitaData((e.target as HTMLInputElement).value)} />
+              <input class="field font-mono" value={visitaHora} onInput={(e) => setVisitaHora((e.target as HTMLInputElement).value)} />
+            </div>
+            <button class="btn-secondary" style={{ marginTop: 12 }} onClick={agendarVisita}>Agendar visita</button>
+          </div>
+        )}
+
+        {detalhe.status === "visita_agendada" && (
+          <div style={{ marginTop: 24 }}>
+            <label class="label" for="forma">Forma de pagamento</label>
+            <select id="forma" class="field" value={forma} onChange={(e) => setForma((e.target as HTMLSelectElement).value)}>
+              <option value="pix">Pix</option>
+              <option value="dinheiro">Dinheiro</option>
+              <option value="cartao">Cartão</option>
+            </select>
+            <button class="btn-primary" style={{ marginTop: 12 }} onClick={() => mudarStatus("concluida")}>Concluir serviço</button>
+          </div>
+        )}
+        {!["concluida", "cancelada", "recusada"].includes(detalhe.status) && (
+          <button class="btn-secondary" style={{ marginTop: 12 }} onClick={() => mudarStatus("cancelada")}>Cancelar</button>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div>
-      <h1 style={{ fontSize: 24, margin: "8px 0 4px" }}>Aulas e professores</h1>
+      <h1 style={{ fontSize: 24, margin: "8px 0 16px" }}>Solicitações</h1>
       {erro && <p style={{ color: "#8B1D1D" }}>{erro}</p>}
-
-      <h2 style={{ fontSize: 18, margin: "20px 0 12px" }}>Aulas</h2>
-      {aulas.map((a) => (
-        <div key={a.id} class="card" style={{ marginBottom: 12 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-            <p style={{ margin: 0, fontWeight: 600 }}>{a.name}</p>
-            <p class="font-mono" style={{ margin: 0, fontWeight: 700 }}>{formatBRL(a.price)}</p>
-          </div>
-          <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>
-            {a.duration} min · até {a.capacidade} alunos
-          </p>
-        </div>
-      ))}
-      <div class="card" style={{ marginTop: 8 }}>
-        <p style={{ margin: "0 0 12px", fontWeight: 600 }}>Nova aula</p>
-        <label class="label">Nome</label>
-        <input class="field" value={novaAula.name} onInput={(e) => setNovaAula({ ...novaAula, name: (e.target as HTMLInputElement).value })} />
-        <div style={{ marginTop: 12 }}>
-          <label class="label">Descrição</label>
-          <input class="field" value={novaAula.description} onInput={(e) => setNovaAula({ ...novaAula, description: (e.target as HTMLInputElement).value })} />
-        </div>
-        <div style={{ display: "flex", gap: 12, marginTop: 12 }}>
-          <div style={{ flex: 1 }}>
-            <label class="label">Duração (min)</label>
-            <input class="field" type="number" value={novaAula.duration} onInput={(e) => setNovaAula({ ...novaAula, duration: Number((e.target as HTMLInputElement).value) })} />
-          </div>
-          <div style={{ flex: 1 }}>
-            <label class="label">Preço (R$)</label>
-            <input class="field" type="number" value={novaAula.price} onInput={(e) => setNovaAula({ ...novaAula, price: Number((e.target as HTMLInputElement).value) })} />
-          </div>
-          <div style={{ flex: 1 }}>
-            <label class="label">Vagas</label>
-            <input class="field" type="number" value={novaAula.capacidade} onInput={(e) => setNovaAula({ ...novaAula, capacidade: Number((e.target as HTMLInputElement).value) })} />
-          </div>
-        </div>
-        <button class="btn-primary" style={{ marginTop: 16 }} disabled={!novaAula.name} onClick={criarAula}>
-          Criar aula
-        </button>
-      </div>
-
-      <h2 style={{ fontSize: 18, margin: "24px 0 12px" }}>Professores</h2>
-      {professores.map((p) => (
-        <div key={p.id} class="card" style={{ marginBottom: 12 }}>
-          <p style={{ margin: 0, fontWeight: 600 }}>{p.name}</p>
-          <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>
-            {p.title}{p.comissao_percent ? ` · comissão ${p.comissao_percent}%` : ""}
-          </p>
-        </div>
-      ))}
-
-      <h2 style={{ fontSize: 18, margin: "24px 0 12px" }}>Produtos</h2>
-      {produtos.map((p) => (
-        <div key={p.id} class="card" style={{ marginBottom: 12 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-            <p style={{ margin: 0, fontWeight: 600 }}>{p.name}</p>
-            <p class="font-mono" style={{ margin: 0, fontWeight: 700 }}>{formatBRL(p.price)}</p>
-          </div>
-          <p style={{ margin: "4px 0 0", color: p.stock <= 3 ? "#8B1D1D" : "#57534C", fontSize: 14 }}>
-            Estoque: {p.stock} {p.stock <= 3 ? "· estoque baixo" : ""}
-          </p>
-        </div>
-      ))}
-
-      <h2 style={{ fontSize: 18, margin: "24px 0 12px" }}>Pacotes de aulas</h2>
-      {pacotes.map((p) => (
-        <div key={p.id} class="card" style={{ marginBottom: 12 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-            <p style={{ margin: 0, fontWeight: 600 }}>{p.nome}</p>
-            <p class="font-mono" style={{ margin: 0, fontWeight: 700 }}>{formatBRL(p.preco)}</p>
-          </div>
-          <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>
-            {p.aulas_inclusas} aulas · válido por {p.validade_dias} dias
-          </p>
-        </div>
-      ))}
+      {lista.length === 0 && <p style={{ color: "#57534C" }}>Nenhum pedido ainda.</p>}
+      {lista.map((s) => {
+        const pill = statusPill(s.status);
+        return (
+          <button
+            key={s.id}
+            type="button"
+            onClick={() => abrir(s.id)}
+            style={{
+              display: "block", width: "100%", textAlign: "left", marginBottom: 10,
+              padding: 16, borderRadius: 12, border: "1px solid #D4CEC2", background: "#FAF8F4",
+              cursor: "pointer", fontFamily: "inherit",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+              <p style={{ margin: 0, fontWeight: 600 }} class="font-mono">{s.identifier}</p>
+              <span class="pill" style={{ background: pill.bg, color: pill.color }}>{pill.label}</span>
+            </div>
+            <p style={{ margin: "6px 0 0", color: "#4A4640", fontSize: 14 }}>
+              {s.cliente_name} · {s.tipo_servico_nome}
+            </p>
+          </button>
+        );
+      })}
     </div>
   );
 }
 
-function AlunosTab() {
-  const [alunos, setAlunos] = useState<Aluno[]>([]);
-  const [selecionado, setSelecionado] = useState<Aluno | null>(null);
-  const [pacotesAluno, setPacotesAluno] = useState<Array<{ pacote_nome: string; creditos_restantes: number; valido_ate: string }>>([]);
-  const [assinatura, setAssinatura] = useState<null | { aulas_mes: number; preco_mensal: number; inicio: string }>(null);
+function ClientesTab() {
+  const [lista, setLista] = useState<Cliente[]>([]);
+  const [selecionado, setSelecionado] = useState<number | null>(null);
+  const [historico, setHistorico] = useState<Solicitacao[]>([]);
   const [erro, setErro] = useState("");
 
-  async function carregar() {
-    try {
-      const d = await api<{ alunos: Aluno[] }>("GET", "/api/owner/alunos");
-      setAlunos(d.alunos);
-    } catch (e) {
-      setErro((e as Error).message);
-    }
+  useEffect(() => {
+    api<{ clientes: Cliente[] }>("GET", "/api/owner/clientes")
+      .then((r) => setLista(r.clientes))
+      .catch((e) => setErro(e.message));
+  }, []);
+
+  async function abrir(id: number) {
+    setSelecionado(id);
+    const r = await api<{ solicitacoes: Solicitacao[] }>("GET", `/api/owner/solicitacoes?cliente_id=${id}`);
+    setHistorico(r.solicitacoes);
   }
 
-  useEffect(() => { carregar(); }, []);
+  async function toggleOptOut(c: Cliente) {
+    await api("POST", `/api/owner/clientes/${c.id}/opt-out`, {
+      nao_receber_whatsapp: !(c.nao_receber_whatsapp === 1),
+    });
+    const r = await api<{ clientes: Cliente[] }>("GET", "/api/owner/clientes");
+    setLista(r.clientes);
+  }
 
-  async function abrirAluno(a: Aluno) {
-    setSelecionado(a);
-    try {
-      const p = await api<{ pacotes: typeof pacotesAluno }>("GET", `/api/owner/alunos/${a.id}/pacotes`);
-      setPacotesAluno(p.pacotes);
-      const s = await api<{ assinatura: typeof assinatura }>("GET", `/api/owner/alunos/${a.id}/assinatura`);
-      setAssinatura(s.assinatura);
-    } catch (e) {
-      setErro((e as Error).message);
-    }
+  if (selecionado) {
+    const c = lista.find((x) => x.id === selecionado);
+    return (
+      <div>
+        <button class="btn-secondary" style={{ width: "auto", height: 40, padding: "0 12px" }} onClick={() => setSelecionado(null)}>
+          Voltar
+        </button>
+        <h1 style={{ fontSize: 24, margin: "16px 0 8px" }}>{c?.name}</h1>
+        <p style={{ margin: 0, color: "#4A4640" }} class="font-mono">{c?.phone}</p>
+        <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>{c?.endereco_padrao}</p>
+        {c && (
+          <button class="btn-secondary" style={{ marginTop: 12, height: 40 }} onClick={() => toggleOptOut(c)}>
+            {c.nao_receber_whatsapp === 1 ? "Reativar WhatsApp" : "Opt-out WhatsApp"}
+          </button>
+        )}
+        <h2 style={{ fontSize: 19, margin: "24px 0 12px" }}>Histórico</h2>
+        {historico.map((s) => (
+          <div key={s.id} style={{ marginBottom: 10, paddingBottom: 10, borderBottom: "1px solid #D4CEC2" }}>
+            <p style={{ margin: 0, fontWeight: 600 }} class="font-mono">{s.identifier}</p>
+            <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>{s.tipo_servico_nome} · {statusPill(s.status).label}</p>
+          </div>
+        ))}
+      </div>
+    );
   }
 
   return (
     <div>
-      <h1 style={{ fontSize: 24, margin: "8px 0 4px" }}>Alunos</h1>
-      <p style={{ color: "#57534C", margin: "0 0 16px" }}>Cliente voltando é o que mantém o estúdio cheio.</p>
+      <h1 style={{ fontSize: 24, margin: "8px 0 16px" }}>Clientes</h1>
       {erro && <p style={{ color: "#8B1D1D" }}>{erro}</p>}
-      {alunos.map((a) => (
+      {lista.map((c) => (
         <button
-          key={a.id}
-          class="card"
-          style={{ display: "block", width: "100%", textAlign: "left", marginBottom: 12, cursor: "pointer" }}
-          onClick={() => abrirAluno(a)}
+          key={c.id}
+          type="button"
+          onClick={() => abrir(c.id)}
+          style={{
+            display: "block", width: "100%", textAlign: "left", marginBottom: 10,
+            padding: 16, borderRadius: 12, border: "1px solid #D4CEC2", background: "#FAF8F4",
+            cursor: "pointer", fontFamily: "inherit",
+          }}
         >
-          <p style={{ margin: 0, fontWeight: 600 }}>{a.name}</p>
-          <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>{a.phone}</p>
-          {a.assinante === 1 && <span class="pill" style={{ background: "#E3F1EA", color: "#0D4F2F", marginTop: 8 }}>Assinante</span>}
+          <p style={{ margin: 0, fontWeight: 600 }}>{c.name}</p>
+          <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }} class="font-mono">{c.phone}</p>
         </button>
       ))}
-
-      {selecionado && (
-        <div class="card" style={{ marginTop: 16 }}>
-          <p style={{ margin: 0, fontWeight: 700, fontSize: 18 }}>{selecionado.name}</p>
-          <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>{selecionado.phone}</p>
-          <h3 style={{ fontSize: 16, margin: "16px 0 8px" }}>Pacotes</h3>
-          {pacotesAluno.length === 0 && <p style={{ color: "#57534C", fontSize: 14 }}>Nenhum pacote comprado.</p>}
-          {pacotesAluno.map((p, i) => (
-            <p key={i} style={{ margin: "4px 0", color: "#4A4640", fontSize: 14 }}>
-              {p.pacote_nome} · {p.creditos_restantes} créditos · válido até {formatDateInput(p.valido_ate)}
-            </p>
-          ))}
-          <h3 style={{ fontSize: 16, margin: "16px 0 8px" }}>Assinatura</h3>
-          {assinatura ? (
-            <p style={{ margin: "4px 0", color: "#4A4640", fontSize: 14 }}>
-              {assinatura.aulas_mes === 0 ? "Ilimitada" : `${assinatura.aulas_mes} aulas/mês`} · {formatBRL(assinatura.preco_mensal)}/mês · desde {formatDateInput(assinatura.inicio)}
-            </p>
-          ) : (
-            <p style={{ color: "#57534C", fontSize: 14 }}>Sem assinatura ativa.</p>
-          )}
-          <button
-            style={{ background: "none", border: "none", color: "#12663D", fontWeight: 600, padding: "12px 0 0", cursor: "pointer" }}
-            onClick={() => setSelecionado(null)}
-          >
-            Fechar
-          </button>
-        </div>
-      )}
     </div>
   );
 }
@@ -509,65 +536,50 @@ function CaixaTab() {
   const [data, setData] = useState(hojeISO());
   const [caixa, setCaixa] = useState<null | {
     total: number; por_forma: Record<string, number>;
-    comissao_por_professor: Array<{ professor_id: number; professor_name: string; comissao: number; atendimentos: number }>;
-    aulas: number; produtos: number; sinais: number;
+    por_prestador: Array<{ prestador_name: string; total: number; visitas: number }>;
+    servicos: number; taxas_visita: number; sinais: number;
   }>(null);
   const [erro, setErro] = useState("");
 
-  async function carregar(d: string) {
-    try {
-      const c = await api<typeof caixa>("GET", `/api/owner/caixa?data=${d}`);
-      setCaixa(c);
-    } catch (e) {
-      setErro((e as Error).message);
-    }
-  }
-
-  useEffect(() => { carregar(data); }, [data]);
+  useEffect(() => {
+    api<NonNullable<typeof caixa>>("GET", `/api/owner/caixa?data=${data}`)
+      .then(setCaixa)
+      .catch((e) => setErro(e.message));
+  }, [data]);
 
   return (
     <div>
-      <h1 style={{ fontSize: 24, margin: "8px 0 4px" }}>Caixa fechado</h1>
-      <div style={{ marginBottom: 16 }}>
-        <DateInput
-          value={formatDateInput(data)}
-          onChange={(v) => {
-            const iso = parseDateInput(v);
-            if (iso) setData(iso);
-          }}
-        />
-      </div>
+      <h1 style={{ fontSize: 24, margin: "8px 0 4px" }}>Caixa do dia</h1>
+      <DateInput
+        value={formatDateInput(data)}
+        onChange={(v) => {
+          const iso = parseDateInput(v);
+          if (iso) setData(iso);
+        }}
+      />
       {erro && <p style={{ color: "#8B1D1D" }}>{erro}</p>}
       {caixa && (
-        <div>
-          <div class="card" style={{ textAlign: "center", marginBottom: 12 }}>
-            <p class="font-mono" style={{ margin: 0, fontSize: 32, fontWeight: 700 }}>{formatBRL(caixa.total)}</p>
-            <p style={{ margin: 0, color: "#57534C", fontSize: 14 }}>
-              {caixa.aulas} aulas · {caixa.produtos} produtos vendidos
-            </p>
-          </div>
-          <h2 style={{ fontSize: 18, margin: "20px 0 12px" }}>Por forma de pagamento</h2>
+        <>
+          <p class="font-mono" style={{ fontSize: 32, fontWeight: 700, margin: "20px 0 4px" }}>{formatBRL(caixa.total)}</p>
+          <p style={{ color: "#57534C", fontSize: 14, margin: 0 }}>
+            {caixa.servicos} serviços · {formatBRL(caixa.taxas_visita)} em taxas · {formatBRL(caixa.sinais)} em sinais
+          </p>
+          <h2 style={{ fontSize: 19, margin: "24px 0 12px" }}>Por forma</h2>
           {Object.entries(caixa.por_forma).map(([forma, valor]) => (
-            <div key={forma} class="card" style={{ marginBottom: 8, display: "flex", justifyContent: "space-between" }}>
-              <span style={{ textTransform: "capitalize" }}>{forma}</span>
-              <span class="font-mono" style={{ fontWeight: 700 }}>{formatBRL(valor)}</span>
+            <div key={forma} style={{ display: "flex", justifyContent: "space-between", marginBottom: 8 }}>
+              <span>{forma}</span>
+              <span class="font-mono" style={{ fontWeight: 600 }}>{formatBRL(valor)}</span>
             </div>
           ))}
-          {caixa.sinais > 0 && (
-            <div class="card" style={{ marginBottom: 8, display: "flex", justifyContent: "space-between" }}>
-              <span>Sinais confirmados</span>
-              <span class="font-mono" style={{ fontWeight: 700 }}>{formatBRL(caixa.sinais)}</span>
-            </div>
-          )}
-          <h2 style={{ fontSize: 18, margin: "20px 0 12px" }}>Comissão por professor</h2>
-          {caixa.comissao_por_professor.length === 0 && <p style={{ color: "#57534C" }}>Nenhuma comissão neste dia.</p>}
-          {caixa.comissao_por_professor.map((c) => (
-            <div key={c.professor_id} class="card" style={{ marginBottom: 8, display: "flex", justifyContent: "space-between" }}>
-              <span>{c.professor_name} · {c.atendimentos} {c.atendimentos === 1 ? "aula" : "aulas"}</span>
-              <span class="font-mono" style={{ fontWeight: 700 }}>{formatBRL(c.comissao)}</span>
+          <h2 style={{ fontSize: 19, margin: "24px 0 12px" }}>Por técnico</h2>
+          {caixa.por_prestador.length === 0 && <p style={{ color: "#57534C" }}>Sem lançamentos por técnico.</p>}
+          {caixa.por_prestador.map((p) => (
+            <div key={p.prestador_name} style={{ display: "flex", justifyContent: "space-between", marginBottom: 8 }}>
+              <span>{p.prestador_name} ({p.visitas})</span>
+              <span class="font-mono" style={{ fontWeight: 600 }}>{formatBRL(p.total)}</span>
             </div>
           ))}
-        </div>
+        </>
       )}
     </div>
   );

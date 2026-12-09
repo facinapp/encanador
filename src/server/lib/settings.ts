@@ -1,14 +1,13 @@
 /**
- * Configurações do estúdio — uma linha por tenant na tabela `configuracoes`.
+ * Configurações da empresa — uma linha por tenant na tabela `configuracoes`.
  *
  * Horários: JSON por dia da semana (0 = domingo):
  *   { "0": { "aberto": false, "inicio": "07:00", "fim": "21:00" }, ... }
- * Sem linha no banco, valem os padrões: seg–sex 07:00–21:00, sábado
+ * Sem linha no banco, valem os padrões: seg–sex 07:00–18:00, sábado
  * 08:00–13:00, domingo fechado, antecedência mínima 60 min, intervalo
- * entre aulas 30 min. A /agendar e a disponibilidade leem daqui — nunca
- * de horário fixo no código.
+ * entre visitas 60 min, taxa de visita R$ 80, validade do orçamento 7 dias.
  */
-import { get, query, run } from "../db.ts";
+import { get, run } from "../db.ts";
 import { isValidTimeBR } from "../../shared/format.ts";
 
 export interface DiaHorario {
@@ -28,18 +27,17 @@ export interface Settings {
   antecedencia_minima_min: number;
   intervalo_min: number;
   horarios: Horarios;
-  /** Janelas de lembrete em minutos antes do horário (padrão: 1 dia e 2h). */
+  /** Janelas de lembrete em minutos antes da visita (padrão: 1 dia e 2h). */
   lembrete_janelas: number[];
-  /** Dias sem visita para entrar na lista "Hora de voltar" (padrão 30). */
+  /** Dias sem serviço para entrar na lista "Hora de voltar" (padrão 30). */
   retorno_dias: number;
   /** Sinal via Pix: nenhum | fixo (R$) | percentual do total. */
   sinal_tipo: SinalTipo;
   sinal_valor: number;
-  /** Assinatura do estúdio (mínimo): nome, preço mensal e aulas inclusas. */
-  assinatura_nome: string;
-  assinatura_preco: number;
-  assinatura_aulas_mes: number;
-  assinatura_ativo: boolean;
+  /** Taxa cobrada na visita técnica; abatida do serviço quando o orçamento é aprovado. */
+  taxa_visita: number;
+  /** Validade do orçamento em dias. */
+  validade_orcamento_dias: number;
 }
 
 export const DIAS_SEMANA = [
@@ -50,9 +48,9 @@ export const DIAS_SEMANA = [
 export function defaultHorarios(): Horarios {
   const horarios: Horarios = {};
   for (let d = 0; d <= 6; d++) {
-    if (d === 0) horarios["0"] = { aberto: false, inicio: "07:00", fim: "21:00" };
+    if (d === 0) horarios["0"] = { aberto: false, inicio: "07:00", fim: "18:00" };
     else if (d === 6) horarios["6"] = { aberto: true, inicio: "08:00", fim: "13:00" };
-    else horarios[String(d)] = { aberto: true, inicio: "07:00", fim: "21:00" };
+    else horarios[String(d)] = { aberto: true, inicio: "07:00", fim: "18:00" };
   }
   return horarios;
 }
@@ -63,16 +61,14 @@ export function defaultSettings(): Settings {
     whatsapp: "",
     endereco: "",
     antecedencia_minima_min: 60,
-    intervalo_min: 30,
+    intervalo_min: 60,
     horarios: defaultHorarios(),
     lembrete_janelas: [1440, 120],
     retorno_dias: 30,
     sinal_tipo: "nenhum",
     sinal_valor: 0,
-    assinatura_nome: "",
-    assinatura_preco: 0,
-    assinatura_aulas_mes: 0,
-    assinatura_ativo: false,
+    taxa_visita: 80,
+    validade_orcamento_dias: 7,
   };
 }
 
@@ -112,10 +108,13 @@ export async function getSettings(tenant: string): Promise<Settings> {
     nome: string; whatsapp: string; endereco: string;
     antecedencia_minima_min: number; intervalo_min: number; horarios: string;
     lembrete_janelas: string; retorno_dias: number; sinal_tipo: string;
-    sinal_valor: number; assinatura_nome: string; assinatura_preco: number;
-    assinatura_aulas_mes: number; assinatura_ativo: number;
-  }>("SELECT nome, whatsapp, endereco, antecedencia_minima_min, intervalo_min, horarios, lembrete_janelas, retorno_dias, sinal_tipo, sinal_valor, assinatura_nome, assinatura_preco, assinatura_aulas_mes, assinatura_ativo FROM configuracoes WHERE tenant_id = ?", [tenant])
-    .catch(() => null);
+    sinal_valor: number; taxa_visita: number; validade_orcamento_dias: number;
+  }>(
+    `SELECT nome, whatsapp, endereco, antecedencia_minima_min, intervalo_min, horarios,
+            lembrete_janelas, retorno_dias, sinal_tipo, sinal_valor, taxa_visita, validade_orcamento_dias
+     FROM configuracoes WHERE tenant_id = ?`,
+    [tenant],
+  ).catch(() => null);
   if (!row) return defaultSettings();
   const parsed = parseHorarios(safeJson(row.horarios));
   const janelas = parseLembreteJanelas(safeJson(row.lembrete_janelas));
@@ -131,10 +130,10 @@ export async function getSettings(tenant: string): Promise<Settings> {
     retorno_dias: Number.isFinite(row.retorno_dias) && row.retorno_dias > 0 ? row.retorno_dias : base.retorno_dias,
     sinal_tipo: parseSinalTipo(row.sinal_tipo) ?? base.sinal_tipo,
     sinal_valor: Number.isFinite(row.sinal_valor) && row.sinal_valor >= 0 ? row.sinal_valor : 0,
-    assinatura_nome: row.assinatura_nome ?? "",
-    assinatura_preco: Number.isFinite(row.assinatura_preco) && row.assinatura_preco >= 0 ? row.assinatura_preco : 0,
-    assinatura_aulas_mes: Number.isFinite(row.assinatura_aulas_mes) && row.assinatura_aulas_mes >= 0 ? row.assinatura_aulas_mes : 0,
-    assinatura_ativo: Number(row.assinatura_ativo) === 1,
+    taxa_visita: Number.isFinite(row.taxa_visita) && row.taxa_visita >= 0 ? row.taxa_visita : base.taxa_visita,
+    validade_orcamento_dias: Number.isFinite(row.validade_orcamento_dias) && row.validade_orcamento_dias >= 1
+      ? Math.floor(row.validade_orcamento_dias)
+      : base.validade_orcamento_dias,
   };
 }
 
@@ -148,22 +147,25 @@ function safeJson(text: string): unknown {
 
 export async function saveSettings(tenant: string, settings: Settings): Promise<void> {
   await run(
-    `INSERT INTO configuracoes (tenant_id, nome, whatsapp, endereco, antecedencia_minima_min, intervalo_min, horarios, lembrete_janelas, retorno_dias, sinal_tipo, sinal_valor, assinatura_nome, assinatura_preco, assinatura_aulas_mes, assinatura_ativo, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+    `INSERT INTO configuracoes (
+       tenant_id, nome, whatsapp, endereco, antecedencia_minima_min, intervalo_min,
+       horarios, lembrete_janelas, retorno_dias, sinal_tipo, sinal_valor,
+       taxa_visita, validade_orcamento_dias, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
      ON CONFLICT(tenant_id) DO UPDATE SET
        nome = excluded.nome, whatsapp = excluded.whatsapp, endereco = excluded.endereco,
        antecedencia_minima_min = excluded.antecedencia_minima_min,
        intervalo_min = excluded.intervalo_min, horarios = excluded.horarios,
        lembrete_janelas = excluded.lembrete_janelas, retorno_dias = excluded.retorno_dias,
        sinal_tipo = excluded.sinal_tipo, sinal_valor = excluded.sinal_valor,
-       assinatura_nome = excluded.assinatura_nome, assinatura_preco = excluded.assinatura_preco,
-       assinatura_aulas_mes = excluded.assinatura_aulas_mes, assinatura_ativo = excluded.assinatura_ativo,
+       taxa_visita = excluded.taxa_visita, validade_orcamento_dias = excluded.validade_orcamento_dias,
        updated_at = datetime('now')`,
-    [tenant, settings.nome, settings.whatsapp, settings.endereco,
-     settings.antecedencia_minima_min, settings.intervalo_min, JSON.stringify(settings.horarios),
-     JSON.stringify(settings.lembrete_janelas), settings.retorno_dias, settings.sinal_tipo,
-     settings.sinal_valor, settings.assinatura_nome, settings.assinatura_preco,
-     settings.assinatura_aulas_mes, settings.assinatura_ativo ? 1 : 0],
+    [
+      tenant, settings.nome, settings.whatsapp, settings.endereco,
+      settings.antecedencia_minima_min, settings.intervalo_min, JSON.stringify(settings.horarios),
+      JSON.stringify(settings.lembrete_janelas), settings.retorno_dias, settings.sinal_tipo,
+      settings.sinal_valor, settings.taxa_visita, settings.validade_orcamento_dias,
+    ],
   );
 }
 
@@ -173,24 +175,9 @@ export function weekdayOf(dateISO: string): number {
   return new Date(y, m - 1, d, 12).getDay();
 }
 
-/** Horário de funcionamento de um dia, ou null quando o estúdio fecha nesse dia. */
+/** Horário de funcionamento de um dia, ou null quando a empresa fecha nesse dia. */
 export function horarioDoDia(settings: Settings, dateISO: string): DiaHorario | null {
   const dia = settings.horarios[String(weekdayOf(dateISO))];
   if (!dia || !dia.aberto) return null;
   return dia;
-}
-
-/** Dias da semana (0-6) em que o professor está de folga fixa. */
-export async function folgasDoProfessor(tenant: string, professorId: number): Promise<number[]> {
-  const rows = await query<{ dia_semana: number }>(
-    "SELECT dia_semana FROM folgas_professor WHERE tenant_id = ? AND professor_id = ?",
-    [tenant, professorId],
-  );
-  return rows.map((r) => r.dia_semana);
-}
-
-/** O professor está de folga fixa neste dia? */
-export async function isFolga(tenant: string, professorId: number, dateISO: string): Promise<boolean> {
-  const folgas = await folgasDoProfessor(tenant, professorId);
-  return folgas.includes(weekdayOf(dateISO));
 }

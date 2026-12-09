@@ -1,4 +1,4 @@
-/** Cliente HTTP mínimo do facin-estudio (fetch + JSON). */
+/** Cliente HTTP mínimo do facin-encanador (fetch + JSON). */
 
 const TOKEN_KEY = "facin_token";
 const TENANT_KEY = "facin_tenant";
@@ -43,85 +43,81 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
   return data as T;
 }
 
-export interface Aula {
+export interface TipoServico {
   id: number;
-  name: string;
-  description: string;
-  duration: number;
-  price: number;
-  capacidade: number;
-  color: string;
-  category: string;
+  nome: string;
+  descricao: string;
+  area: string;
+  pede_visita_tecnica: number;
 }
 
-export interface Professor {
+export interface Prestador {
   id: number;
   name: string;
-  title: string;
+  area: string;
   color?: string;
-  comissao_percent?: number;
 }
 
-export interface Aluno {
+export interface Cliente {
   id: number;
   name: string;
   email: string;
   phone: string;
+  endereco_padrao?: string;
   nao_receber_whatsapp?: number;
-  assinante?: number;
-  assinatura_desde?: string;
 }
 
-export interface Produto {
-  id: number;
-  name: string;
-  brand: string;
-  category: string;
-  price: number;
-  cost: number;
-  stock: number;
-}
-
-export interface Pacote {
-  id: number;
-  nome: string;
-  aulas_inclusas: number;
-  preco: number;
-  validade_dias: number;
-  ativo: number;
-}
-
-export interface Agendamento {
+export interface Solicitacao {
   id: number;
   identifier: string;
-  aluno_id: number;
-  aula_id: number;
-  professor_id: number;
+  cliente_id: number;
+  tipo_servico_id: number;
+  endereco: string;
+  descricao_problema: string;
+  status: string;
+  status_em: string;
+  total: number;
+  forma_pagamento: string;
+  taxa_visita_cobrada: number;
+  taxa_visita_abatida: number;
+  sinal_valor: number;
+  sinal_status: string;
+  cliente_name?: string;
+  cliente_phone?: string;
+  tipo_servico_nome?: string;
+  tipo_servico_area?: string;
+}
+
+export interface Orcamento {
+  id: number;
+  solicitacao_id: number;
+  validade_ate: string;
+  total: number;
+  taxa_visita_abatimento: number;
+  status: string;
+}
+
+export interface Visita {
+  id: number;
+  solicitacao_id: number;
+  prestador_id: number;
+  tipo: string;
   scheduled_date: string;
   start_time: string;
   end_time: string;
+  endereco: string;
   status: string;
-  origem: string;
-  observacoes: string;
-  termo_aceito: number;
-  total: number;
-  forma_pagamento: string;
-  comissao_valor: number;
-  credito_origem: string;
-  sinal_valor: number;
-  sinal_status: string;
-  aluno_name?: string;
-  aluno_phone?: string;
-  aula_name?: string;
-  professor_name?: string;
+  prestador_name?: string;
+  identifier?: string;
+  cliente_name?: string;
 }
 
 export interface FilaItem {
   id: number;
-  agendamento_id: number;
+  visita_id: number;
   identifier: string;
-  aluno_name: string;
-  aluno_phone: string;
+  cliente_name: string;
+  cliente_phone: string;
   tipo: string;
   janela_min: number | null;
   mensagem: string;

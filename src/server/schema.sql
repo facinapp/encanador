@@ -1,18 +1,17 @@
--- Schema do piloto estúdio (facin.app) — Hono + D1.
+-- Schema do piloto encanador (facin.app) — Hono + D1.
 --
--- Domínio (da base Studio OS, MIT, adaptado): aulas com capacidade e
--- lista de espera, pacotes de aulas (créditos), assinaturas (ilimitado ou
--- N aulas/mês), professores, alunos, produtos. Um agendamento reserva UMA
--- aula (tipo) num horário, com um professor.
+-- Domínio: solicitações de hidráulica e elétrica a domicílio, com
+-- orçamento, aprovação do cliente e agenda de visita técnica/execução.
+-- O serviço grande não começa sem visita e orçamento aprovado.
 --
--- Todo tenant (estúdio) vive no mesmo D1 do produto; TODA tabela carrega
+-- Todo tenant (empresa) vive no mesmo D1 do produto; TODA tabela carrega
 -- tenant_id e TODA query filtra por ele. Ver lib/tenancy.ts.
 --
--- Status do agendamento:
---   agendado -> confirmado -> concluido
---   agendado -> lista_espera -> agendado (vaga abriu, promoção automática)
---   agendado/confirmado/lista_espera -> cancelado
--- Concluir exige forma de pagamento e trava a comissão do professor.
+-- Status da solicitação:
+--   solicitada -> orcamento_enviado -> aprovada -> visita_agendada -> concluida
+--   solicitada/orcamento_enviado/aprovada/visita_agendada -> cancelada
+--   orcamento_enviado -> recusada
+-- Concluir exige forma de pagamento registrada.
 CREATE TABLE IF NOT EXISTS _meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL DEFAULT ''
@@ -47,169 +46,125 @@ CREATE TABLE IF NOT EXISTS configuracoes (
   whatsapp TEXT NOT NULL DEFAULT '',
   endereco TEXT NOT NULL DEFAULT '',
   antecedencia_minima_min INTEGER NOT NULL DEFAULT 60,
-  intervalo_min INTEGER NOT NULL DEFAULT 30,
+  intervalo_min INTEGER NOT NULL DEFAULT 60,
   horarios TEXT NOT NULL DEFAULT '{}',
   lembrete_janelas TEXT NOT NULL DEFAULT '[1440,120]',
   retorno_dias INTEGER NOT NULL DEFAULT 30,
   sinal_tipo TEXT NOT NULL DEFAULT 'nenhum',
   sinal_valor REAL NOT NULL DEFAULT 0,
-  assinatura_nome TEXT NOT NULL DEFAULT '',
-  assinatura_preco REAL NOT NULL DEFAULT 0,
-  assinatura_aulas_mes INTEGER NOT NULL DEFAULT 0,
-  assinatura_ativo INTEGER NOT NULL DEFAULT 0,
+  taxa_visita REAL NOT NULL DEFAULT 80,
+  validade_orcamento_dias INTEGER NOT NULL DEFAULT 7,
   updated_at TEXT DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_configuracoes_tenant ON configuracoes(tenant_id);
-CREATE TABLE IF NOT EXISTS professores (
+CREATE TABLE IF NOT EXISTS tipos_servico (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  nome TEXT NOT NULL DEFAULT '',
+  descricao TEXT NOT NULL DEFAULT '',
+  area TEXT NOT NULL DEFAULT 'hidraulica',
+  pede_visita_tecnica INTEGER NOT NULL DEFAULT 1,
+  ativo INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_tipos_servico_tenant ON tipos_servico(tenant_id);
+CREATE TABLE IF NOT EXISTS prestadores (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tenant_id TEXT NOT NULL DEFAULT 'default',
   name TEXT NOT NULL DEFAULT '',
   email TEXT NOT NULL DEFAULT '',
-  title TEXT NOT NULL DEFAULT '',
+  area TEXT NOT NULL DEFAULT 'hidraulica',
   color TEXT NOT NULL DEFAULT '#12663D',
-  comissao_percent REAL NOT NULL DEFAULT 0,
   created_at TEXT DEFAULT (datetime('now')),
   updated_at TEXT DEFAULT (datetime('now'))
 );
-CREATE INDEX IF NOT EXISTS idx_professores_tenant ON professores(tenant_id);
-CREATE TABLE IF NOT EXISTS folgas_professor (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  tenant_id TEXT NOT NULL DEFAULT 'default',
-  professor_id INTEGER NOT NULL REFERENCES professores(id) ON DELETE CASCADE,
-  dia_semana INTEGER NOT NULL,
-  created_at TEXT DEFAULT (datetime('now'))
-);
-CREATE INDEX IF NOT EXISTS idx_folgas_tenant_professor ON folgas_professor(tenant_id, professor_id);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_folgas_unica ON folgas_professor(tenant_id, professor_id, dia_semana);
-CREATE TABLE IF NOT EXISTS aulas (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  tenant_id TEXT NOT NULL DEFAULT 'default',
-  name TEXT NOT NULL DEFAULT '',
-  description TEXT NOT NULL DEFAULT '',
-  duration INTEGER NOT NULL DEFAULT 60,
-  price REAL NOT NULL DEFAULT 0,
-  capacidade INTEGER NOT NULL DEFAULT 12,
-  color TEXT NOT NULL DEFAULT '#12663D',
-  category TEXT NOT NULL DEFAULT 'aula',
-  created_at TEXT DEFAULT (datetime('now')),
-  updated_at TEXT DEFAULT (datetime('now'))
-);
-CREATE INDEX IF NOT EXISTS idx_aulas_tenant ON aulas(tenant_id);
-CREATE TABLE IF NOT EXISTS alunos (
+CREATE INDEX IF NOT EXISTS idx_prestadores_tenant ON prestadores(tenant_id);
+CREATE TABLE IF NOT EXISTS clientes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tenant_id TEXT NOT NULL DEFAULT 'default',
   name TEXT NOT NULL DEFAULT '',
   email TEXT NOT NULL DEFAULT '',
   phone TEXT NOT NULL DEFAULT '',
+  endereco_padrao TEXT NOT NULL DEFAULT '',
   nao_receber_whatsapp INTEGER NOT NULL DEFAULT 0,
-  assinante INTEGER NOT NULL DEFAULT 0,
-  assinatura_desde TEXT DEFAULT '',
   created_at TEXT DEFAULT (datetime('now')),
   updated_at TEXT DEFAULT (datetime('now'))
 );
-CREATE INDEX IF NOT EXISTS idx_alunos_tenant ON alunos(tenant_id);
-CREATE INDEX IF NOT EXISTS idx_alunos_tenant_phone ON alunos(tenant_id, phone);
-CREATE TABLE IF NOT EXISTS produtos (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  tenant_id TEXT NOT NULL DEFAULT 'default',
-  name TEXT NOT NULL DEFAULT '',
-  brand TEXT NOT NULL DEFAULT '',
-  category TEXT NOT NULL DEFAULT '',
-  price REAL NOT NULL DEFAULT 0,
-  cost REAL NOT NULL DEFAULT 0,
-  stock INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT DEFAULT (datetime('now')),
-  updated_at TEXT DEFAULT (datetime('now'))
-);
-CREATE INDEX IF NOT EXISTS idx_produtos_tenant ON produtos(tenant_id);
-CREATE TABLE IF NOT EXISTS pacotes (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  tenant_id TEXT NOT NULL DEFAULT 'default',
-  nome TEXT NOT NULL DEFAULT '',
-  aulas_inclusas INTEGER NOT NULL DEFAULT 0,
-  preco REAL NOT NULL DEFAULT 0,
-  validade_dias INTEGER NOT NULL DEFAULT 30,
-  ativo INTEGER NOT NULL DEFAULT 1,
-  created_at TEXT DEFAULT (datetime('now')),
-  updated_at TEXT DEFAULT (datetime('now'))
-);
-CREATE INDEX IF NOT EXISTS idx_pacotes_tenant ON pacotes(tenant_id);
-CREATE TABLE IF NOT EXISTS pacotes_alunos (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  tenant_id TEXT NOT NULL DEFAULT 'default',
-  aluno_id INTEGER NOT NULL REFERENCES alunos(id) ON DELETE CASCADE,
-  pacote_id INTEGER NOT NULL REFERENCES pacotes(id) ON DELETE CASCADE,
-  creditos_restantes INTEGER NOT NULL DEFAULT 0,
-  comprado_em TEXT NOT NULL DEFAULT (date('now')),
-  valido_ate TEXT NOT NULL DEFAULT '',
-  forma_pagamento TEXT NOT NULL DEFAULT '',
-  created_at TEXT DEFAULT (datetime('now'))
-);
-CREATE INDEX IF NOT EXISTS idx_pacotes_alunos_tenant ON pacotes_alunos(tenant_id, aluno_id);
-CREATE TABLE IF NOT EXISTS assinaturas (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  tenant_id TEXT NOT NULL DEFAULT 'default',
-  aluno_id INTEGER NOT NULL REFERENCES alunos(id) ON DELETE CASCADE,
-  aulas_mes INTEGER NOT NULL DEFAULT 0,
-  preco_mensal REAL NOT NULL DEFAULT 0,
-  inicio TEXT NOT NULL DEFAULT (date('now')),
-  ativa INTEGER NOT NULL DEFAULT 1,
-  created_at TEXT DEFAULT (datetime('now')),
-  updated_at TEXT DEFAULT (datetime('now'))
-);
-CREATE INDEX IF NOT EXISTS idx_assinaturas_tenant ON assinaturas(tenant_id, aluno_id);
-CREATE TABLE IF NOT EXISTS assinatura_pagamentos (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  tenant_id TEXT NOT NULL DEFAULT 'default',
-  aluno_id INTEGER NOT NULL REFERENCES alunos(id) ON DELETE CASCADE,
-  mes TEXT NOT NULL DEFAULT '',
-  valor REAL NOT NULL DEFAULT 0,
-  forma_pagamento TEXT NOT NULL DEFAULT '',
-  created_at TEXT DEFAULT (datetime('now'))
-);
-CREATE INDEX IF NOT EXISTS idx_assinatura_pagamentos_tenant ON assinatura_pagamentos(tenant_id, aluno_id);
-CREATE TABLE IF NOT EXISTS agendamentos (
+CREATE INDEX IF NOT EXISTS idx_clientes_tenant ON clientes(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_clientes_tenant_phone ON clientes(tenant_id, phone);
+CREATE TABLE IF NOT EXISTS solicitacoes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tenant_id TEXT NOT NULL DEFAULT 'default',
   identifier TEXT NOT NULL DEFAULT '',
-  aluno_id INTEGER NOT NULL DEFAULT 0,
-  aula_id INTEGER NOT NULL DEFAULT 0,
-  professor_id INTEGER NOT NULL DEFAULT 0,
-  scheduled_date TEXT NOT NULL DEFAULT '',
-  start_time TEXT NOT NULL DEFAULT '',
-  end_time TEXT NOT NULL DEFAULT '',
-  status TEXT NOT NULL DEFAULT 'agendado',
-  origem TEXT NOT NULL DEFAULT 'agendamento_publico',
+  cliente_id INTEGER NOT NULL DEFAULT 0,
+  tipo_servico_id INTEGER NOT NULL DEFAULT 0,
+  endereco TEXT NOT NULL DEFAULT '',
+  descricao_problema TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'solicitada',
+  status_em TEXT NOT NULL DEFAULT (datetime('now')),
+  origem TEXT NOT NULL DEFAULT 'solicitacao_publica',
   observacoes TEXT NOT NULL DEFAULT '',
-  termo_aceito INTEGER NOT NULL DEFAULT 0,
   total REAL NOT NULL DEFAULT 0,
   forma_pagamento TEXT DEFAULT '',
-  comissao_valor REAL NOT NULL DEFAULT 0,
-  credito_origem TEXT NOT NULL DEFAULT 'avulso',
+  taxa_visita_cobrada REAL NOT NULL DEFAULT 0,
+  taxa_visita_abatida REAL NOT NULL DEFAULT 0,
   sinal_valor REAL NOT NULL DEFAULT 0,
   sinal_status TEXT NOT NULL DEFAULT '',
   sinal_pix TEXT DEFAULT '',
   created_at TEXT DEFAULT (datetime('now')),
   updated_at TEXT DEFAULT (datetime('now'))
 );
-CREATE INDEX IF NOT EXISTS idx_agendamentos_tenant ON agendamentos(tenant_id);
-CREATE INDEX IF NOT EXISTS idx_agendamentos_tenant_date ON agendamentos(tenant_id, scheduled_date);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_agendamentos_tenant_identifier ON agendamentos(tenant_id, identifier);
-CREATE TABLE IF NOT EXISTS agendamento_produtos (
+CREATE INDEX IF NOT EXISTS idx_solicitacoes_tenant ON solicitacoes(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_solicitacoes_tenant_status ON solicitacoes(tenant_id, status);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_solicitacoes_tenant_identifier ON solicitacoes(tenant_id, identifier);
+CREATE TABLE IF NOT EXISTS orcamentos (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tenant_id TEXT NOT NULL DEFAULT 'default',
-  agendamento_id INTEGER NOT NULL REFERENCES agendamentos(id) ON DELETE CASCADE,
-  produto_id INTEGER NOT NULL REFERENCES produtos(id) ON DELETE CASCADE,
-  quantidade INTEGER NOT NULL DEFAULT 1,
-  preco_unitario REAL NOT NULL DEFAULT 0,
-  forma_pagamento TEXT NOT NULL DEFAULT '',
+  solicitacao_id INTEGER NOT NULL REFERENCES solicitacoes(id) ON DELETE CASCADE,
+  validade_ate TEXT NOT NULL DEFAULT '',
+  total REAL NOT NULL DEFAULT 0,
+  taxa_visita_abatimento REAL NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'rascunho',
+  enviado_em TEXT DEFAULT '',
+  respondido_em TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_orcamentos_tenant ON orcamentos(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_orcamentos_solicitacao ON orcamentos(tenant_id, solicitacao_id);
+CREATE TABLE IF NOT EXISTS orcamento_itens (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  orcamento_id INTEGER NOT NULL REFERENCES orcamentos(id) ON DELETE CASCADE,
+  descricao TEXT NOT NULL DEFAULT '',
+  quantidade REAL NOT NULL DEFAULT 1,
+  valor_unitario REAL NOT NULL DEFAULT 0,
+  tipo TEXT NOT NULL DEFAULT 'mao_de_obra',
   created_at TEXT DEFAULT (datetime('now'))
 );
-CREATE INDEX IF NOT EXISTS idx_agendamento_produtos_tenant ON agendamento_produtos(tenant_id, agendamento_id);
+CREATE INDEX IF NOT EXISTS idx_orcamento_itens_tenant ON orcamento_itens(tenant_id, orcamento_id);
+CREATE TABLE IF NOT EXISTS visitas (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  solicitacao_id INTEGER NOT NULL REFERENCES solicitacoes(id) ON DELETE CASCADE,
+  prestador_id INTEGER NOT NULL DEFAULT 0,
+  tipo TEXT NOT NULL DEFAULT 'tecnica',
+  scheduled_date TEXT NOT NULL DEFAULT '',
+  start_time TEXT NOT NULL DEFAULT '',
+  end_time TEXT NOT NULL DEFAULT '',
+  endereco TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'agendada',
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_visitas_tenant ON visitas(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_visitas_tenant_date ON visitas(tenant_id, scheduled_date);
+CREATE INDEX IF NOT EXISTS idx_visitas_prestador ON visitas(tenant_id, prestador_id, scheduled_date);
 CREATE TABLE IF NOT EXISTS lembretes_fila (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tenant_id TEXT NOT NULL DEFAULT 'default',
-  agendamento_id INTEGER NOT NULL REFERENCES agendamentos(id) ON DELETE CASCADE,
+  visita_id INTEGER NOT NULL REFERENCES visitas(id) ON DELETE CASCADE,
   tipo TEXT NOT NULL DEFAULT 'lembrete',
   janela_min INTEGER,
   mensagem TEXT NOT NULL DEFAULT '',
@@ -219,9 +174,9 @@ CREATE TABLE IF NOT EXISTS lembretes_fila (
   created_at TEXT DEFAULT (datetime('now'))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_lembretes_fila_unico
-  ON lembretes_fila(tenant_id, agendamento_id, tipo, janela_min);
+  ON lembretes_fila(tenant_id, visita_id, tipo, janela_min);
 CREATE INDEX IF NOT EXISTS idx_lembretes_fila_tenant ON lembretes_fila(tenant_id, status);
-CREATE INDEX IF NOT EXISTS idx_lembretes_fila_apt ON lembretes_fila(agendamento_id);
+CREATE INDEX IF NOT EXISTS idx_lembretes_fila_apt ON lembretes_fila(visita_id);
 CREATE TABLE IF NOT EXISTS mensagens_agendadas (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tenant_id TEXT NOT NULL DEFAULT 'default',
@@ -236,7 +191,7 @@ CREATE TABLE IF NOT EXISTS mensagem_envios (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tenant_id TEXT NOT NULL DEFAULT 'default',
   mensagem_id INTEGER NOT NULL REFERENCES mensagens_agendadas(id) ON DELETE CASCADE,
-  aluno_id INTEGER NOT NULL REFERENCES alunos(id) ON DELETE CASCADE,
+  cliente_id INTEGER NOT NULL REFERENCES clientes(id) ON DELETE CASCADE,
   status TEXT NOT NULL DEFAULT 'pendente',
   enviado_em TEXT DEFAULT '',
   created_at TEXT DEFAULT (datetime('now'))

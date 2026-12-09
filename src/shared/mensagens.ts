@@ -2,7 +2,7 @@
  * Mensagens por WhatsApp — disparo manual via wa.me, sem API paga.
  *
  * O facin NÃO envia sozinho: o dono toca "Enviar no WhatsApp" e o WhatsApp
- * abre no celular dele, com a mensagem pronta, pelo número do estúdio.
+ * abre no celular dele, com a mensagem pronta, pelo número da empresa.
  * Funções puras, usadas pelo servidor e pelo painel.
  */
 import { digitsOnly } from "./format.ts";
@@ -12,7 +12,7 @@ export function primeiroNome(nome: string): string {
   return (nome ?? "").trim().split(/\s+/)[0] ?? "";
 }
 
-/** Troca {nome} pelo primeiro nome do aluno. Sem {nome}, devolve o texto. */
+/** Troca {nome} pelo primeiro nome do cliente. Sem {nome}, devolve o texto. */
 export function renderMensagem(template: string, nome: string): string {
   return (template ?? "").replace(/\{nome\}/g, primeiroNome(nome));
 }
@@ -42,36 +42,43 @@ export function formatDataBR(dateISO: string): string {
 }
 
 /**
- * Mensagem de CONFIRMAÇÃO que o dono envia ao aluno (1 toque no painel):
- * "sua aula está confirmada". O envio acontece no WhatsApp do celular
- * do dono, pelo número do estúdio — o app só deixa a mensagem pronta.
+ * Mensagem de CONFIRMAÇÃO que o dono envia ao cliente (1 toque no painel):
+ * "sua visita está confirmada".
  */
 export function confirmacaoDonoMessage(opts: {
   shopName: string;
   clientName: string;
-  className: string;
-  professorName: string;
-  date: string; // YYYY-MM-DD
-  startTime: string; // HH:MM
+  servicoNome: string;
+  tecnicoName: string;
+  date: string;
+  startTime: string;
+  endereco: string;
 }): string {
   return (
-    `Olá, ${primeiroNome(opts.clientName)}! Sua aula na ${opts.shopName} está confirmada:\n` +
-    `${opts.className} com ${opts.professorName}, dia ${formatDataBR(opts.date)} às ${opts.startTime}.\n` +
-    `Te esperamos! Qualquer coisa, responde aqui.`
+    `Olá, ${primeiroNome(opts.clientName)}! Sua visita na ${opts.shopName} está confirmada:\n` +
+    `${opts.servicoNome} com ${opts.tecnicoName}, dia ${formatDataBR(opts.date)} às ${opts.startTime}, ` +
+    `em ${opts.endereco}.\nQualquer coisa, responde aqui.`
   );
 }
 
-/** Mensagem de RETORNO para quem não aparece há um tempo. */
+/** Mensagem de RETORNO para quem não pede serviço há um tempo. */
 export function retornoMessage(opts: {
   shopName: string;
   clientName: string;
   diasSemVisita: number;
+  motivo?: "sem_servico" | "orcamento_parado";
 }): string {
+  if (opts.motivo === "orcamento_parado") {
+    return (
+      `Oi, ${primeiroNome(opts.clientName)}! Aqui é da ${opts.shopName}. ` +
+      `O orçamento ainda está aberto. Quer que eu esclareça alguma coisa ou reagende a visita?`
+    );
+  }
   const dias = opts.diasSemVisita >= 30
     ? `faz ${Math.round(opts.diasSemVisita / 30)} ${Math.round(opts.diasSemVisita / 30) === 1 ? "mês" : "meses"}`
     : `faz ${opts.diasSemVisita} dias`;
   return (
-    `Oi, ${primeiroNome(opts.clientName)}! Aqui é da ${opts.shopName} — ${dias} que você não aparece. ` +
-    `Que tal marcar uma aula essa semana?`
+    `Oi, ${primeiroNome(opts.clientName)}! Aqui é da ${opts.shopName} — ${dias} que não fazemos um serviço aí. ` +
+    `Se precisar de hidráulica ou elétrica, é só chamar.`
   );
 }

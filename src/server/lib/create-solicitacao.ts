@@ -1,0 +1,90 @@
+/**
+ * Criação de solicitação pública — a regra de negócio central do encanador.
+ *
+ * Valida: tipo de serviço, endereço, descrição do problema, nome e
+ * telefone com DDD. E-mail é opcional. Resolve o cliente pelo telefone
+ * (cria quando não existe). A solicitação nasce com número próprio por
+ * empresa (SOL-N) e status "solicitada".
+ */
+import { get, run } from "../db.ts";
+import { digitsOnly, isValidPhoneBR } from "../../shared/format.ts";
+import { nextSolicitacaoIdentifier } from "./identifiers.ts";
+
+export interface CreateSolicitacaoInput {
+  tenant: string;
+  nome: string;
+  telefone: string;
+  email?: string;
+  tipoServicoId: number;
+  endereco: string;
+  descricaoProblema: string;
+  origem?: string;
+}
+
+export interface CreateSolicitacaoResult {
+  ok: boolean;
+  error?: string;
+  solicitacaoId?: number;
+  identifier?: string;
+  clienteId?: number;
+}
+
+export async function createSolicitacao(
+  input: CreateSolicitacaoInput,
+): Promise<CreateSolicitacaoResult> {
+  const tenant = input.tenant;
+  const nome = (input.nome ?? "").trim();
+  const telefone = digitsOnly(input.telefone ?? "");
+  const endereco = (input.endereco ?? "").trim();
+  const descricao = (input.descricaoProblema ?? "").trim();
+
+  if (nome.length < 2) return { ok: false, error: "Informe o nome completo." };
+  if (!isValidPhoneBR(telefone)) return { ok: false, error: "Informe o telefone com DDD." };
+  if (!Number.isInteger(input.tipoServicoId) || input.tipoServicoId <= 0) {
+    return { ok: false, error: "Escolha o tipo de serviço." };
+  }
+  if (endereco.length < 5) return { ok: false, error: "Informe o endereço completo." };
+  if (descricao.length < 5) return { ok: false, error: "Descreva o problema com mais detalhes." };
+
+  const tipo = await get<{ id: number; nome: string; ativo: number }>(
+    "SELECT id, nome, ativo FROM tipos_servico WHERE id = ? AND tenant_id = ?",
+    [input.tipoServicoId, tenant],
+  );
+  if (!tipo || tipo.ativo !== 1) return { ok: false, error: "Tipo de serviço não encontrado." };
+
+  let cliente = await get<{ id: number; name: string }>(
+    "SELECT id, name FROM clientes WHERE tenant_id = ? AND phone = ?",
+    [tenant, telefone],
+  );
+  if (!cliente) {
+    const res = await run(
+      "INSERT INTO clientes (tenant_id, name, email, phone, endereco_padrao) VALUES (?, ?, ?, ?, ?)",
+      [tenant, nome, (input.email ?? "").trim(), telefone, endereco],
+    );
+    cliente = { id: Number(res.lastInsertRowid), name: nome };
+  } else {
+    await run(
+      "UPDATE clientes SET name = ?, endereco_padrao = ?, email = CASE WHEN ? != '' THEN ? ELSE email END, updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
+      [nome, endereco, (input.email ?? "").trim(), (input.email ?? "").trim(), cliente.id, tenant],
+    );
+  }
+
+  const identifier = await nextSolicitacaoIdentifier(tenant);
+  const res = await run(
+    `INSERT INTO solicitacoes (
+       tenant_id, identifier, cliente_id, tipo_servico_id, endereco, descricao_problema,
+       status, status_em, origem
+     ) VALUES (?, ?, ?, ?, ?, ?, 'solicitada', datetime('now'), ?)`,
+    [
+      tenant, identifier, cliente.id, tipo.id, endereco, descricao,
+      input.origem ?? "solicitacao_publica",
+    ],
+  );
+
+  return {
+    ok: true,
+    solicitacaoId: Number(res.lastInsertRowid),
+    identifier,
+    clienteId: cliente.id,
+  };
+}

@@ -25,10 +25,10 @@ function setup() {
   return { req };
 }
 
-async function loginAs(req: Awaited<ReturnType<typeof setup>>["req"], email: string, senha: string, nomeEstudio: string) {
+async function loginAs(req: Awaited<ReturnType<typeof setup>>["req"], email: string, senha: string, nomeEmpresa: string) {
   const cad = await req("/api/auth/cadastro", {
     method: "POST",
-    body: JSON.stringify({ email, senha, nome_estudio: nomeEstudio }),
+    body: JSON.stringify({ email, senha, nome_empresa: nomeEmpresa }),
   });
   assert.equal(cad.res.status, 201, JSON.stringify(cad.body));
   return { token: cad.body.token as string, tenant: cad.body.tenant as string };
@@ -38,233 +38,185 @@ const auth = (token: string) => ({ authorization: `Bearer ${token}` });
 
 test("fase3: cadastro cria tenant com seed próprio e slug único; login por e-mail e senha", async () => {
   const { req } = setup();
-  const { token, tenant } = await loginAs(req, "dona@studioflor.com", "senha123", "Estúdio Yoga Flor");
-  assert.equal(tenant, "estudio-yoga-flor");
-  const aulas = await req(`/api/public/aulas?tenant=${tenant}`, undefined, auth(token));
-  assert.equal(aulas.body.aulas.length, 8);
-  // O piloto (default) não vê as aulas do novo tenant como suas, e vice-versa.
-  const piloto = await req("/api/public/aulas");
-  assert.equal(piloto.body.aulas.length, 8);
+  const { token, tenant } = await loginAs(req, "dona@hidraulicanorte.com", "senha123", "Hidráulica Norte");
+  assert.equal(tenant, "hidraulica-norte");
+  const tipos = await req(`/api/public/tipos-servico?tenant=${tenant}`, undefined, auth(token));
+  assert.equal(tipos.body.tipos.length, 8);
+  const piloto = await req("/api/public/tipos-servico");
+  assert.equal(piloto.body.tipos.length, 8);
   const dupe = await req("/api/auth/cadastro", {
     method: "POST",
-    body: JSON.stringify({ email: "dona@studioflor.com", senha: "outra123", nome_estudio: "Outro" }),
+    body: JSON.stringify({ email: "dona@hidraulicanorte.com", senha: "outra123", nome_empresa: "Outro" }),
   });
   assert.equal(dupe.res.status, 409);
   const login = await req("/api/auth/login", {
     method: "POST",
-    body: JSON.stringify({ email: "dona@studioflor.com", senha: "senha123" }),
+    body: JSON.stringify({ email: "dona@hidraulicanorte.com", senha: "senha123" }),
   });
   assert.equal(login.res.status, 200);
-  assert.equal(login.body.tenant, "estudio-yoga-flor");
+  assert.equal(login.body.tenant, "hidraulica-norte");
   const wrong = await req("/api/auth/login", {
     method: "POST",
-    body: JSON.stringify({ email: "dona@studioflor.com", senha: "errada" }),
+    body: JSON.stringify({ email: "dona@hidraulicanorte.com", senha: "errada" }),
   });
   assert.equal(wrong.res.status, 401);
 });
 
 test("fase3: trocar o slug move o tenant sem perder os dados", async () => {
   const { req } = setup();
-  const { token, tenant } = await loginAs(req, "dona@studioflor.com", "senha123", "Estúdio Yoga Flor");
-  const aulasTenant = await req(`/api/public/aulas?tenant=${tenant}`);
-  const aulaId = (aulasTenant.body.aulas.find((a: any) => a.name === "Yoga Flow") as any).id as number;
-  const profsTenant = await req(`/api/public/professores?tenant=${tenant}`);
-  const professorId = (profsTenant.body.professores.find((p: any) => p.name === "Camila Duarte") as any).id as number;
-  const booked = await req("/api/public/agendamentos?tenant=estudio-yoga-flor", {
+  const { token, tenant } = await loginAs(req, "dona@hidraulicanorte.com", "senha123", "Hidráulica Norte");
+  const tiposTenant = await req(`/api/public/tipos-servico?tenant=${tenant}`);
+  const tipoId = (tiposTenant.body.tipos.find((t: any) => t.nome === "Vazamento") as any).id as number;
+  const booked = await req("/api/public/solicitacoes?tenant=hidraulica-norte", {
     method: "POST",
     body: JSON.stringify({
-      nome: "Aluna", telefone: "(81) 99999-1111", aula_id: aulaId, professor_id: professorId,
-      data: nextWorkday(), hora: "08:00", termo_aceito: true,
+      nome: "Cliente", telefone: "(81) 99999-1111", tipo_servico_id: tipoId,
+      endereco: "Rua A, 10 — Centro", descricao_problema: "Cano estourado no banheiro",
     }),
   }, auth(token));
   assert.equal(booked.res.status, 201);
   const slug = await req("/api/auth/slug", {
     method: "POST",
-    body: JSON.stringify({ slug: "yoga-flor" }),
+    body: JSON.stringify({ slug: "hidro-norte" }),
   }, { ...auth(token), "x-facin-tenant": tenant });
   assert.equal(slug.res.status, 200);
-  assert.equal(slug.body.tenant, "yoga-flor");
-  const meus = await req("/api/public/meus-agendamentos?telefone=(81) 99999-1111&tenant=yoga-flor");
-  assert.equal(meus.body.agendamentos.length, 1);
-  assert.equal(meus.body.agendamentos[0].identifier, "AGD-1");
-  // O token antigo vale para o tenant antigo; depois da troca, é preciso
-  // entrar de novo para o token valer para o slug novo.
+  assert.equal(slug.body.tenant, "hidro-norte");
+  const minhas = await req("/api/public/minhas-solicitacoes?telefone=(81) 99999-1111&tenant=hidro-norte");
+  assert.equal(minhas.body.solicitacoes.length, 1);
+  assert.equal(minhas.body.solicitacoes[0].identifier, "SOL-1");
   const stale = await req("/api/auth/slug", {
     method: "POST",
     body: JSON.stringify({ slug: "default" }),
-  }, { ...auth(token), "x-facin-tenant": "yoga-flor" });
+  }, { ...auth(token), "x-facin-tenant": "hidro-norte" });
   assert.equal(stale.res.status, 401);
   const relogin = await req("/api/auth/login", {
     method: "POST",
-    body: JSON.stringify({ email: "dona@studioflor.com", senha: "senha123" }),
+    body: JSON.stringify({ email: "dona@hidraulicanorte.com", senha: "senha123" }),
   });
   assert.equal(relogin.res.status, 200);
-  assert.equal(relogin.body.tenant, "yoga-flor");
+  assert.equal(relogin.body.tenant, "hidro-norte");
   const bad = await req("/api/auth/slug", {
     method: "POST",
     body: JSON.stringify({ slug: "default" }),
-  }, { ...auth(relogin.body.token as string), "x-facin-tenant": "yoga-flor" });
+  }, { ...auth(relogin.body.token as string), "x-facin-tenant": "hidro-norte" });
   assert.equal(bad.res.status, 400);
 });
 
-test("fase3: pacote dá crédito — agendamento com pacote custa R$ 0 e gasta 1 crédito", async () => {
-  const { req } = setup();
-  const date = nextWorkday();
-  const booked = await req("/api/public/agendamentos", {
-    method: "POST",
-    body: JSON.stringify({
-      nome: "Aluna Pacote", telefone: "(81) 99999-2222", aula_id: 1, professor_id: 1,
-      data: date, hora: "08:00", termo_aceito: true,
-    }),
-  });
-  assert.equal(booked.res.status, 201);
-  const alunoId = booked.body.booking.aluno_id as number;
-  const compra = await req(`/api/owner/alunos/${alunoId}/pacote`, {
-    method: "POST",
-    body: JSON.stringify({ pacote_id: 1, forma_pagamento: "pix" }),
-  });
-  assert.equal(compra.res.status, 201);
-  const comPacote = await req("/api/public/agendamentos", {
-    method: "POST",
-    body: JSON.stringify({
-      nome: "Aluna Pacote", telefone: "(81) 99999-2222", aula_id: 1, professor_id: 1,
-      data: date, hora: "09:30", termo_aceito: true,
-    }),
-  });
-  assert.equal(comPacote.res.status, 201);
-  assert.equal(comPacote.body.credito_origem, "pacote");
-  assert.equal(comPacote.body.total, 0);
-  const pacotes = await req(`/api/owner/alunos/${alunoId}/pacotes`);
-  assert.equal(pacotes.body.pacotes[0].creditos_restantes, 3);
-  // Cancelar devolve o crédito.
-  const cancel = await req(`/api/owner/agendamentos/${comPacote.body.booking.id}/status`, {
-    method: "PATCH", body: JSON.stringify({ status: "cancelado" }),
-  });
-  assert.equal(cancel.res.status, 200);
-  const depois = await req(`/api/owner/alunos/${alunoId}/pacotes`);
-  assert.equal(depois.body.pacotes[0].creditos_restantes, 4);
-});
-
-test("fase3: assinatura ativa cobre a aula; pagamento mensal é registrado", async () => {
-  const { req } = setup();
-  const date = nextWorkday();
-  const booked = await req("/api/public/agendamentos", {
-    method: "POST",
-    body: JSON.stringify({
-      nome: "Aluna Assinatura", telefone: "(81) 99999-3333", aula_id: 1, professor_id: 1,
-      data: date, hora: "08:00", termo_aceito: true,
-    }),
-  });
-  const alunoId = booked.body.booking.aluno_id as number;
-  const ass = await req(`/api/owner/alunos/${alunoId}/assinatura`, {
-    method: "POST",
-    body: JSON.stringify({ aulas_mes: 8, preco_mensal: 260 }),
-  });
-  assert.equal(ass.res.status, 201);
-  const comAssinatura = await req("/api/public/agendamentos", {
-    method: "POST",
-    body: JSON.stringify({
-      nome: "Aluna Assinatura", telefone: "(81) 99999-3333", aula_id: 1, professor_id: 1,
-      data: date, hora: "09:30", termo_aceito: true,
-    }),
-  });
-  assert.equal(comAssinatura.res.status, 201);
-  assert.equal(comAssinatura.body.credito_origem, "assinatura");
-  assert.equal(comAssinatura.body.total, 0);
-  const pag = await req(`/api/owner/alunos/${alunoId}/assinatura-pagamento`, {
-    method: "POST",
-    body: JSON.stringify({ mes: date.slice(0, 7), valor: 260, forma_pagamento: "pix" }),
-  });
-  assert.equal(pag.res.status, 201);
-  const pagBad = await req(`/api/owner/alunos/${alunoId}/assinatura-pagamento`, {
-    method: "POST",
-    body: JSON.stringify({ mes: "janeiro", valor: 260, forma_pagamento: "pix" }),
-  });
-  assert.equal(pagBad.res.status, 400);
-});
-
-test("fase3: sinal fixo sem Pix configurado fica isento; com sinal, a fila é gerada", async () => {
+test("fase3: sinal fixo sem Pix configurado fica isento; com visita, a fila é gerada", async () => {
   const { req } = setup();
   await req("/api/settings", {
     method: "PUT",
-    body: JSON.stringify({ sinal_tipo: "fixo", sinal_valor: 10 }),
+    body: JSON.stringify({ sinal_tipo: "fixo", sinal_valor: 50 }),
   });
   const date = nextWorkday();
-  const booked = await req("/api/public/agendamentos", {
+  const booked = await req("/api/public/solicitacoes", {
     method: "POST",
     body: JSON.stringify({
-      nome: "Aluna Sinal", telefone: "(81) 99999-4444", aula_id: 1, professor_id: 1,
-      data: date, hora: "08:00", termo_aceito: true,
+      nome: "Cliente Sinal", telefone: "(81) 99999-4444", tipo_servico_id: 1,
+      endereco: "Rua B, 20 — Casa Forte", descricao_problema: "Vazamento no banheiro social",
     }),
   });
   assert.equal(booked.res.status, 201);
-  assert.equal(booked.body.sinal_valor, 10);
-  assert.equal(booked.body.booking.sinal_status, "isento");
-  assert.equal(booked.body.pix_payload, "");
+  const id = booked.body.solicitacao.id as number;
+  const orc = await req("/api/owner/orcamentos", {
+    method: "POST",
+    body: JSON.stringify({
+      solicitacao_id: id,
+      itens: [{ descricao: "Serviço", quantidade: 1, valor_unitario: 200, tipo: "mao_de_obra" }],
+    }),
+  });
+  await req(`/api/owner/orcamentos/${orc.body.orcamento.id}/enviar`, { method: "POST" });
+  const aprova = await req(`/api/owner/orcamentos/${orc.body.orcamento.id}/responder`, {
+    method: "POST", body: JSON.stringify({ resposta: "aprovado", pedir_sinal: true }),
+  });
+  assert.equal(aprova.res.status, 200);
+  assert.equal(aprova.body.sinal_valor, 50);
+  assert.equal(aprova.body.sinal_status, "isento");
+  assert.equal(aprova.body.pix_payload, "");
+
+  const visita = await req("/api/owner/visitas", {
+    method: "POST",
+    body: JSON.stringify({
+      solicitacao_id: id, prestador_id: 1, tipo: "execucao", data: date, hora: "10:00",
+    }),
+  });
+  assert.equal(visita.res.status, 201);
   // 1 confirmação + 2 lembretes (janelas padrão 1440 e 120 min).
   const fila = await req("/api/lembretes");
   assert.equal(fila.body.fila.length, 3);
   assert.equal(fila.body.fila.filter((f: any) => f.tipo === "confirmacao").length, 1);
   assert.equal(fila.body.fila.filter((f: any) => f.tipo === "lembrete").length, 2);
   assert.ok(fila.body.fila[0].whatsapp_link.startsWith("https://wa.me/55"));
-  // Gerar de novo não duplica.
   const gerar = await req("/api/lembretes/gerar", {
     method: "POST",
-    body: JSON.stringify({ agendamento_id: booked.body.booking.id }),
+    body: JSON.stringify({ visita_id: visita.body.id }),
   });
   assert.equal(gerar.body.total, 3);
   const fila2 = await req("/api/lembretes");
   assert.equal(fila2.body.fila.length, 3);
-  // Marcar a confirmação como enviada confirma o agendamento.
   const conf = fila.body.fila.find((f: any) => f.tipo === "confirmacao");
   const enviado = await req(`/api/lembretes/${conf.id}/enviado`, { method: "POST" });
   assert.equal(enviado.res.status, 200);
-  const detalhe = await req(`/api/owner/agendamentos/${booked.body.booking.id}`);
-  assert.equal(detalhe.body.status, "confirmado");
 });
 
 test("fase3: opt-out de WhatsApp não gera fila; retorno lista quem sumiu", async () => {
   const { req } = setup();
-  const booked = await req("/api/public/agendamentos", {
+  const booked = await req("/api/public/solicitacoes", {
     method: "POST",
     body: JSON.stringify({
-      nome: "Aluna Sumida", telefone: "(81) 99999-5555", aula_id: 1, professor_id: 1,
-      data: nextWorkday(), hora: "08:00", termo_aceito: true,
+      nome: "Cliente Sumido", telefone: "(81) 99999-5555", tipo_servico_id: 1,
+      endereco: "Rua C, 30 — Espinheiro", descricao_problema: "Torneira pingando sem parar",
     }),
   });
-  const alunoId = booked.body.booking.aluno_id as number;
-  const bookingId = booked.body.booking.id as number;
-  // Opt-out antes de gerar a fila: nada é gerado.
-  await req(`/api/owner/alunos/${alunoId}/opt-out`, {
+  const clienteId = booked.body.solicitacao.cliente_id as number;
+  const solicitacaoId = booked.body.solicitacao.id as number;
+  await req(`/api/owner/clientes/${clienteId}/opt-out`, {
     method: "POST", body: JSON.stringify({ nao_receber_whatsapp: true }),
   });
+  const date = nextWorkday();
+  // Aprovar e agendar visita para gerar fila.
+  const orc = await req("/api/owner/orcamentos", {
+    method: "POST",
+    body: JSON.stringify({
+      solicitacao_id: solicitacaoId,
+      itens: [{ descricao: "Serviço", quantidade: 1, valor_unitario: 100, tipo: "mao_de_obra" }],
+    }),
+  });
+  await req(`/api/owner/orcamentos/${orc.body.orcamento.id}/enviar`, { method: "POST" });
+  await req(`/api/owner/orcamentos/${orc.body.orcamento.id}/responder`, {
+    method: "POST", body: JSON.stringify({ resposta: "aprovado" }),
+  });
+  const visita = await req("/api/owner/visitas", {
+    method: "POST",
+    body: JSON.stringify({
+      solicitacao_id: solicitacaoId, prestador_id: 1, tipo: "execucao", data: date, hora: "11:00",
+    }),
+  });
   const gerar = await req("/api/lembretes/gerar", {
-    method: "POST", body: JSON.stringify({ agendamento_id: bookingId }),
+    method: "POST", body: JSON.stringify({ visita_id: visita.body.id }),
   });
   assert.equal(gerar.body.total, 0);
-  // Concluir a aula e ver a lista de retorno.
-  // Conclui via API: confirma e conclui com pagamento.
-  await req(`/api/owner/agendamentos/${bookingId}/status`, { method: "PATCH", body: JSON.stringify({ status: "confirmado" }) });
-  await req(`/api/owner/agendamentos/${bookingId}/status`, { method: "PATCH", body: JSON.stringify({ status: "concluido", forma_pagamento: "pix" }) });
-  // Opt-out impede o retorno também.
+  await req(`/api/owner/solicitacoes/${solicitacaoId}/status`, {
+    method: "PATCH", body: JSON.stringify({ status: "concluida", forma_pagamento: "pix" }),
+  });
   const retorno = await req("/api/retencao/retorno");
   assert.equal(retorno.body.lista.length, 0);
-  await req(`/api/owner/alunos/${alunoId}/opt-out`, {
+  await req(`/api/owner/clientes/${clienteId}/opt-out`, {
     method: "POST", body: JSON.stringify({ nao_receber_whatsapp: false }),
   });
   const retorno2 = await req("/api/retencao/retorno");
-  // A última visita foi hoje (agendamento de amanhã concluído hoje), então ainda não entrou na lista.
+  // Concluído hoje: ainda não entrou na lista de retorno.
   assert.equal(retorno2.body.lista.length, 0);
 });
 
 test("fase3: vitrine /p/<slug> é pública e isolada por tenant", async () => {
   const { req } = setup();
-  const { tenant } = await loginAs(req, "dona@studioflor.com", "senha123", "Estúdio Yoga Flor");
+  const { tenant } = await loginAs(req, "dona@hidraulicanorte.com", "senha123", "Hidráulica Norte");
   const loja = await req(`/api/public/loja?tenant=${tenant}`);
   assert.equal(loja.res.status, 200);
   assert.equal(loja.body.tenant, tenant);
-  const aulas = await req(`/api/public/aulas?tenant=${tenant}`);
-  assert.equal(aulas.body.aulas.length, 8);
+  const tipos = await req(`/api/public/tipos-servico?tenant=${tenant}`);
+  assert.equal(tipos.body.tipos.length, 8);
   const authCfg = await req("/api/public/auth-config");
   assert.equal(authCfg.body.google, true);
   assert.equal(authCfg.body.pin, true);
