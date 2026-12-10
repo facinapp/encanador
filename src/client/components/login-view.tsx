@@ -129,7 +129,7 @@ export function LoginView({ onLogin }: { onLogin: () => void }) {
             autocomplete="username"
             value={email}
             onInput={(e) => setEmail((e.target as HTMLInputElement).value)}
-            placeholder="voce@exemplo.com"
+            placeholder="você@exemplo.com"
           />
           <label class="label" for="senha" style={{ marginTop: 16 }}>Senha</label>
           <input

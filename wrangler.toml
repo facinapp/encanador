@@ -15,7 +15,7 @@ database_id = "1dbe7906-7a4f-440e-93fd-7ea129a4d60f"
 [vars]
 FACIN_TENANT_ID = "default"
 FACIN_SHOP_NAME = "Encanador Piloto"
-# Cloudflare Access (Zero Trust) — aplicação do encanador AINDA NÃO EXISTE.
+# Cloudflare Access (Zero Trust) — aplicação do encanador ativa.
 # Será criada depois do deploy do staging (time facin, destinos
 # /api/owner/* + /painel*, Google + One-time PIN). Até lá, o placeholder
 # abaixo conta como "Access não configurado" (ver lib/access.ts e
