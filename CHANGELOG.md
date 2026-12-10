@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Cadastro e login criam `owner_auth` com `jwt_secret` persistido; o token da
+  conta passa a validar nas rotas do dono sem segredo derivado do e-mail.
+- Telas do painel e da página pública mostram erro em português com "Tentar de
+  novo" em vez de spinner infinito.
+- Painel cria solicitações com feedback visível; fluxo público permite ver e
+  cancelar o pedido; catálogo e confirmação isolados por `tenant_id`.
+- Caixa do dia sem N+1 nas visitas de execução; login Conta/PIN com erros
+  separados por aba e PIN mascarado.
+
 ## 0.7.1 - 2026-11-17
 
 - Fix upcoming schedule windows so fractional-second start times exclude classes
