@@ -1,13 +1,14 @@
-/** Painel do dono — hoje (visitas), solicitações, clientes e caixa. */
+/** Painel do dono: hoje (visitas), solicitações, clientes e caixa. */
 import { useEffect, useState } from "preact/hooks";
-import { api, getToken, setToken, type Solicitacao, type Cliente, type Prestador, type FilaItem, type Orcamento } from "./api";
+import { api, getToken, setToken, type Solicitacao, type Cliente, type Prestador, type FilaItem, type Orcamento, type TipoServico } from "./api";
 import { LoginView } from "./components/login-view";
 import { SettingsView } from "./components/settings-view";
 import { MessagesView } from "./components/messages-view";
 import { DateInput, parseDateInput, formatDateInput } from "./components/date-input";
+import { formatPhoneBR, digitsOnly, isValidPhoneBR, formatBRL as formatMoney } from "../shared/format";
 
 function formatBRL(value: number): string {
-  return (value ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+  return formatMoney(value ?? 0);
 }
 
 function hojeISO(): string {
@@ -27,29 +28,58 @@ function statusPill(status: string): { bg: string; color: string; border?: strin
   }
 }
 
+function ErrorBox({ erro, onRetry }: { erro: string; onRetry?: () => void }) {
+  return (
+    <div style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12, marginBottom: 12 }}>
+      <p style={{ margin: 0 }}>{erro}</p>
+      {onRetry && (
+        <button class="btn-secondary" style={{ height: 40, marginTop: 10 }} onClick={onRetry}>
+          Tentar de novo
+        </button>
+      )}
+    </div>
+  );
+}
+
 type Aba = "hoje" | "solicitacoes" | "clientes" | "caixa" | "mensagens" | "config";
 
 export function App() {
   const [logado, setLogado] = useState(false);
   const [checando, setChecando] = useState(true);
+  const [erroBoot, setErroBoot] = useState("");
   const [aba, setAba] = useState<Aba>("hoje");
 
-  useEffect(() => {
-    const token = getToken();
-    if (!token) {
-      api<{ hasPin: boolean; accessConfigured?: boolean }>("GET", "/api/owner/status")
-        .then((s) => {
-          if (!s.hasPin && !s.accessConfigured) setLogado(true);
-          setChecando(false);
-        })
-        .catch(() => setChecando(false));
-    } else {
-      setLogado(true);
+  async function checarSessao() {
+    setErroBoot("");
+    setChecando(true);
+    try {
+      const token = getToken();
+      if (!token) {
+        const s = await api<{ hasPin: boolean; accessConfigured?: boolean }>("GET", "/api/owner/status");
+        if (!s.hasPin && !s.accessConfigured) setLogado(true);
+        else setLogado(false);
+      } else {
+        setLogado(true);
+      }
+    } catch (e) {
+      setErroBoot((e as Error).message || "Não foi possível abrir o painel.");
+      setLogado(false);
+    } finally {
       setChecando(false);
     }
-  }, []);
+  }
+
+  useEffect(() => { checarSessao(); }, []);
 
   if (checando) return <p style={{ padding: 20, color: "#57534C" }}>Carregando...</p>;
+  if (erroBoot && !logado && !getToken()) {
+    return (
+      <div style={{ maxWidth: 480, margin: "0 auto", padding: 20 }}>
+        <ErrorBox erro={erroBoot} onRetry={checarSessao} />
+        <LoginView onLogin={() => setLogado(true)} />
+      </div>
+    );
+  }
   if (!logado) return <LoginView onLogin={() => setLogado(true)} />;
 
   return (
@@ -124,8 +154,11 @@ function Hoje() {
     dias_sem_visita: number; mensagem: string; whatsapp_link: string; motivo: string;
   }>>([]);
   const [erro, setErro] = useState("");
+  const [carregando, setCarregando] = useState(true);
 
   async function carregar(d: string) {
+    setErro("");
+    setCarregando(true);
     try {
       const r = await api<NonNullable<typeof resumo>>("GET", `/api/owner/resumo?data=${d}`);
       setResumo(r);
@@ -134,7 +167,10 @@ function Hoje() {
       const ret = await api<{ lista: typeof retorno }>("GET", "/api/retencao/retorno");
       setRetorno(ret.lista);
     } catch (e) {
-      setErro((e as Error).message);
+      setResumo(null);
+      setErro((e as Error).message || "Não foi possível carregar o dia.");
+    } finally {
+      setCarregando(false);
     }
   }
 
@@ -161,7 +197,8 @@ function Hoje() {
           }}
         />
       </div>
-      {erro && <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>{erro}</p>}
+      {erro && <ErrorBox erro={erro} onRetry={() => carregar(data)} />}
+      {carregando && !resumo && !erro && <p style={{ color: "#57534C" }}>Carregando...</p>}
       {resumo && (
         <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
           <div style={{ flex: 1, textAlign: "center", padding: 12, background: "#FAF8F4", borderRadius: 12, border: "1px solid #D4CEC2" }}>
@@ -228,6 +265,7 @@ function Hoje() {
 
 function SolicitacoesTab() {
   const [lista, setLista] = useState<Solicitacao[]>([]);
+  const [tipos, setTipos] = useState<TipoServico[]>([]);
   const [selecionada, setSelecionada] = useState<number | null>(null);
   const [detalhe, setDetalhe] = useState<null | (Solicitacao & {
     orcamentos: Orcamento[];
@@ -235,6 +273,12 @@ function SolicitacoesTab() {
   })>(null);
   const [prestadores, setPrestadores] = useState<Prestador[]>([]);
   const [erro, setErro] = useState("");
+  const [okMsg, setOkMsg] = useState("");
+  const [carregando, setCarregando] = useState(true);
+  const [criando, setCriando] = useState(false);
+  const [nova, setNova] = useState({
+    nome: "", telefone: "", email: "", tipo_servico_id: 0, endereco: "", descricao_problema: "",
+  });
   const [forma, setForma] = useState("pix");
   const [itemDesc, setItemDesc] = useState("Mão de obra");
   const [itemQtd, setItemQtd] = useState(1);
@@ -247,28 +291,72 @@ function SolicitacoesTab() {
   const [waLink, setWaLink] = useState("");
 
   async function carregar() {
-    const r = await api<{ solicitacoes: Solicitacao[] }>("GET", "/api/owner/solicitacoes");
-    setLista(r.solicitacoes);
-    const p = await api<{ prestadores: Prestador[] }>("GET", "/api/owner/prestadores");
-    setPrestadores(p.prestadores);
-    if (p.prestadores[0]) setVisitaPrestador(p.prestadores[0].id);
+    setErro("");
+    setCarregando(true);
+    try {
+      const r = await api<{ solicitacoes: Solicitacao[] }>("GET", "/api/owner/solicitacoes");
+      setLista(r.solicitacoes);
+      const p = await api<{ prestadores: Prestador[] }>("GET", "/api/owner/prestadores");
+      setPrestadores(p.prestadores);
+      if (p.prestadores[0]) setVisitaPrestador(p.prestadores[0].id);
+      const t = await api<{ tipos: TipoServico[] }>("GET", "/api/public/tipos-servico");
+      setTipos(t.tipos);
+      if (t.tipos[0] && !nova.tipo_servico_id) {
+        setNova((n) => ({ ...n, tipo_servico_id: t.tipos[0].id }));
+      }
+    } catch (e) {
+      setErro((e as Error).message || "Não foi possível carregar as solicitações.");
+    } finally {
+      setCarregando(false);
+    }
   }
 
-  useEffect(() => { carregar().catch((e) => setErro(e.message)); }, []);
+  useEffect(() => { carregar(); }, []);
+
+  async function criarSolicitacao() {
+    setErro("");
+    setOkMsg("");
+    setCriando(true);
+    try {
+      const res = await api<{ id: number; identifier: string }>("POST", "/api/owner/solicitacoes", {
+        ...nova,
+        telefone: digitsOnly(nova.telefone),
+      });
+      setOkMsg(`Pedido ${res.identifier} criado.`);
+      setNova({
+        nome: "", telefone: "", email: "",
+        tipo_servico_id: tipos[0]?.id ?? 0, endereco: "", descricao_problema: "",
+      });
+      await carregar();
+      await abrir(res.id);
+    } catch (e) {
+      setErro((e as Error).message || "Não foi possível criar o pedido.");
+    } finally {
+      setCriando(false);
+    }
+  }
 
   async function abrir(id: number) {
     setSelecionada(id);
     setWaLink("");
-    const d = await api<NonNullable<typeof detalhe>>("GET", `/api/owner/solicitacoes/${id}`);
-    setDetalhe(d);
+    setErro("");
+    try {
+      const d = await api<NonNullable<typeof detalhe>>("GET", `/api/owner/solicitacoes/${id}`);
+      setDetalhe(d);
+    } catch (e) {
+      setErro((e as Error).message);
+    }
   }
 
   async function mudarStatus(status: string) {
     if (!selecionada) return;
+    setErro("");
+    setOkMsg("");
     try {
       const body: Record<string, unknown> = { status };
       if (status === "concluida") body.forma_pagamento = forma;
       await api("PATCH", `/api/owner/solicitacoes/${selecionada}/status`, body);
+      setOkMsg(status === "cancelada" ? "Pedido cancelado." : status === "concluida" ? "Serviço concluído." : "Status atualizado.");
       await abrir(selecionada);
       await carregar();
     } catch (e) {
@@ -278,6 +366,8 @@ function SolicitacoesTab() {
 
   async function criarOrcamento() {
     if (!selecionada) return;
+    setErro("");
+    setOkMsg("");
     try {
       const r = await api<{ orcamento: Orcamento }>("POST", "/api/owner/orcamentos", {
         solicitacao_id: selecionada,
@@ -285,6 +375,7 @@ function SolicitacoesTab() {
       });
       const env = await api<{ whatsapp_link: string }>("POST", `/api/owner/orcamentos/${r.orcamento.id}/enviar`);
       setWaLink(env.whatsapp_link || "");
+      setOkMsg(`Orçamento de ${formatBRL(r.orcamento.total)} enviado.`);
       await abrir(selecionada);
       await carregar();
     } catch (e) {
@@ -293,6 +384,7 @@ function SolicitacoesTab() {
   }
 
   async function responder(orcamentoId: number, resposta: "aprovado" | "recusado") {
+    setErro("");
     try {
       await api("POST", `/api/owner/orcamentos/${orcamentoId}/responder`, {
         resposta, pedir_sinal: resposta === "aprovado",
@@ -306,6 +398,8 @@ function SolicitacoesTab() {
 
   async function agendarVisita() {
     if (!selecionada) return;
+    setErro("");
+    setOkMsg("");
     try {
       await api("POST", "/api/owner/visitas", {
         solicitacao_id: selecionada,
@@ -314,6 +408,7 @@ function SolicitacoesTab() {
         data: visitaData,
         hora: visitaHora,
       });
+      setOkMsg("Visita agendada.");
       await abrir(selecionada);
       await carregar();
     } catch (e) {
@@ -323,12 +418,16 @@ function SolicitacoesTab() {
 
   if (detalhe && selecionada) {
     const pill = statusPill(detalhe.status);
+    const dataVisita = detalhe.visitas?.[0]
+      ? `${detalhe.visitas[0].scheduled_date.split("-").reverse().join("/")} às ${detalhe.visitas[0].start_time}`
+      : "";
     return (
       <div>
-        <button class="btn-secondary" style={{ width: "auto", height: 40, padding: "0 12px" }} onClick={() => { setSelecionada(null); setDetalhe(null); }}>
+        <button class="btn-secondary" style={{ width: "auto", height: 40, padding: "0 12px" }} onClick={() => { setSelecionada(null); setDetalhe(null); setOkMsg(""); }}>
           Voltar
         </button>
-        {erro && <p style={{ color: "#8B1D1D", marginTop: 12 }}>{erro}</p>}
+        {erro && <ErrorBox erro={erro} />}
+        {okMsg && <p style={{ color: "#0D4F2F", background: "#E3F1EA", borderRadius: 12, padding: 12, marginTop: 12 }}>{okMsg}</p>}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 16 }}>
           <h1 style={{ fontSize: 24, margin: 0 }} class="font-mono">{detalhe.identifier}</h1>
           <span class="pill" style={{ background: pill.bg, color: pill.color, border: pill.border ? `1px solid ${pill.border}` : undefined }}>{pill.label}</span>
@@ -337,6 +436,11 @@ function SolicitacoesTab() {
         <p style={{ margin: "4px 0 0", color: "#4A4640", fontSize: 14 }}>{detalhe.tipo_servico_nome}</p>
         <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>{detalhe.endereco}</p>
         <p style={{ margin: "8px 0 0", color: "#4A4640", fontSize: 14 }}>{detalhe.descricao_problema}</p>
+        {dataVisita && (
+          <p style={{ margin: "8px 0 0", color: "#4A4640", fontSize: 14 }}>
+            Próxima visita: {dataVisita}
+          </p>
+        )}
         {detalhe.taxa_visita_cobrada > 0 && (
           <p style={{ margin: "8px 0 0", color: "#57534C", fontSize: 13 }}>
             Taxa de visita cobrada: {formatBRL(detalhe.taxa_visita_cobrada)}
@@ -354,7 +458,9 @@ function SolicitacoesTab() {
               {formatBRL(o.total)}
               {o.taxa_visita_abatimento > 0 ? ` (abatimento ${formatBRL(o.taxa_visita_abatimento)})` : ""}
             </p>
-            <p style={{ margin: "4px 0", color: "#57534C", fontSize: 13 }}>Status: {o.status} · válido até {o.validade_ate.split("-").reverse().join("/")}</p>
+            <p style={{ margin: "4px 0", color: "#57534C", fontSize: 13 }}>
+              Status: {o.status} · válido até {o.validade_ate.split("-").reverse().join("/")}
+            </p>
             {o.status === "enviado" && (
               <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
                 <button class="btn-primary" style={{ height: 40 }} onClick={() => responder(o.id, "aprovado")}>Aprovado</button>
@@ -366,7 +472,7 @@ function SolicitacoesTab() {
         {["solicitada", "orcamento_enviado"].includes(detalhe.status) && (
           <div style={{ marginTop: 12 }}>
             <label class="label" for="itemDesc">Item</label>
-            <input id="itemDesc" class="field" value={itemDesc} onInput={(e) => setItemDesc((e.target as HTMLInputElement).value)} />
+            <input id="itemDesc" class="field" value={itemDesc} onInput={(e) => setItemDesc((e.target as HTMLInputElement).value)} placeholder="Descrição do item" />
             <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
               <input class="field font-mono" type="number" value={itemQtd} onInput={(e) => setItemQtd(Number((e.target as HTMLInputElement).value))} />
               <input class="field font-mono" type="number" value={itemValor} onInput={(e) => setItemValor(Number((e.target as HTMLInputElement).value))} />
@@ -387,7 +493,7 @@ function SolicitacoesTab() {
         <h2 style={{ fontSize: 19, margin: "24px 0 12px" }}>Agenda de visita</h2>
         {detalhe.visitas?.map((v) => (
           <p key={v.id} style={{ margin: "0 0 8px", color: "#4A4640", fontSize: 14 }}>
-            {v.tipo === "tecnica" ? "Técnica" : "Execução"} · {v.scheduled_date.split("-").reverse().join("/")} {v.start_time} · {v.prestador_name}
+            {v.tipo === "tecnica" ? "Técnica" : "Execução"} · {v.scheduled_date.split("-").reverse().join("/")} às {v.start_time} · {v.prestador_name}
           </p>
         ))}
         {!["concluida", "cancelada", "recusada"].includes(detalhe.status) && (
@@ -419,7 +525,7 @@ function SolicitacoesTab() {
           </div>
         )}
         {!["concluida", "cancelada", "recusada"].includes(detalhe.status) && (
-          <button class="btn-secondary" style={{ marginTop: 12 }} onClick={() => mudarStatus("cancelada")}>Cancelar</button>
+          <button class="btn-secondary" style={{ marginTop: 12 }} onClick={() => mudarStatus("cancelada")}>Cancelar pedido</button>
         )}
       </div>
     );
@@ -428,8 +534,47 @@ function SolicitacoesTab() {
   return (
     <div>
       <h1 style={{ fontSize: 24, margin: "8px 0 16px" }}>Solicitações</h1>
-      {erro && <p style={{ color: "#8B1D1D" }}>{erro}</p>}
-      {lista.length === 0 && <p style={{ color: "#57534C" }}>Nenhum pedido ainda.</p>}
+      {erro && <ErrorBox erro={erro} onRetry={carregar} />}
+      {okMsg && <p style={{ color: "#0D4F2F", background: "#E3F1EA", borderRadius: 12, padding: 12 }}>{okMsg}</p>}
+      {carregando && lista.length === 0 && !erro && <p style={{ color: "#57534C" }}>Carregando...</p>}
+
+      <div style={{ marginBottom: 24, paddingBottom: 20, borderBottom: "1px solid #D4CEC2" }}>
+        <h2 style={{ fontSize: 19, margin: "0 0 12px" }}>Novo pedido</h2>
+        <label class="label" for="novoNome">Nome do cliente</label>
+        <input id="novoNome" class="field" value={nova.nome} onInput={(e) => setNova({ ...nova, nome: (e.target as HTMLInputElement).value })} placeholder="Nome completo" />
+        <label class="label" for="novoTel" style={{ marginTop: 12 }}>Telefone com DDD</label>
+        <input
+          id="novoTel"
+          class="field"
+          value={nova.telefone}
+          onInput={(e) => setNova({ ...nova, telefone: formatPhoneBR((e.target as HTMLInputElement).value) })}
+          placeholder="(81) 99999-0000"
+          inputMode="tel"
+        />
+        <label class="label" for="novoTipo" style={{ marginTop: 12 }}>Tipo de serviço</label>
+        <select
+          id="novoTipo"
+          class="field"
+          value={nova.tipo_servico_id}
+          onChange={(e) => setNova({ ...nova, tipo_servico_id: Number((e.target as HTMLSelectElement).value) })}
+        >
+          {tipos.map((t) => <option key={t.id} value={t.id}>{t.nome}</option>)}
+        </select>
+        <label class="label" for="novoEnd" style={{ marginTop: 12 }}>Endereço</label>
+        <input id="novoEnd" class="field" value={nova.endereco} onInput={(e) => setNova({ ...nova, endereco: (e.target as HTMLInputElement).value })} placeholder="Rua, número, bairro" />
+        <label class="label" for="novoDesc" style={{ marginTop: 12 }}>Problema</label>
+        <input id="novoDesc" class="field" value={nova.descricao_problema} onInput={(e) => setNova({ ...nova, descricao_problema: (e.target as HTMLInputElement).value })} placeholder="Descreva o problema" />
+        <button
+          class="btn-primary"
+          style={{ marginTop: 16 }}
+          disabled={criando || nova.nome.trim().length < 2 || !isValidPhoneBR(digitsOnly(nova.telefone))}
+          onClick={criarSolicitacao}
+        >
+          {criando ? "Criando..." : "Criar solicitação"}
+        </button>
+      </div>
+
+      {lista.length === 0 && !carregando && <p style={{ color: "#57534C" }}>Nenhum pedido ainda.</p>}
       {lista.map((s) => {
         const pill = statusPill(s.status);
         return (
@@ -462,25 +607,42 @@ function ClientesTab() {
   const [selecionado, setSelecionado] = useState<number | null>(null);
   const [historico, setHistorico] = useState<Solicitacao[]>([]);
   const [erro, setErro] = useState("");
+  const [carregando, setCarregando] = useState(true);
 
-  useEffect(() => {
-    api<{ clientes: Cliente[] }>("GET", "/api/owner/clientes")
-      .then((r) => setLista(r.clientes))
-      .catch((e) => setErro(e.message));
-  }, []);
+  async function carregar() {
+    setErro("");
+    setCarregando(true);
+    try {
+      const r = await api<{ clientes: Cliente[] }>("GET", "/api/owner/clientes");
+      setLista(r.clientes);
+    } catch (e) {
+      setErro((e as Error).message || "Não foi possível carregar os clientes.");
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  useEffect(() => { carregar(); }, []);
 
   async function abrir(id: number) {
     setSelecionado(id);
-    const r = await api<{ solicitacoes: Solicitacao[] }>("GET", `/api/owner/solicitacoes?cliente_id=${id}`);
-    setHistorico(r.solicitacoes);
+    try {
+      const r = await api<{ solicitacoes: Solicitacao[] }>("GET", `/api/owner/solicitacoes?cliente_id=${id}`);
+      setHistorico(r.solicitacoes);
+    } catch (e) {
+      setErro((e as Error).message);
+    }
   }
 
   async function toggleOptOut(c: Cliente) {
-    await api("POST", `/api/owner/clientes/${c.id}/opt-out`, {
-      nao_receber_whatsapp: !(c.nao_receber_whatsapp === 1),
-    });
-    const r = await api<{ clientes: Cliente[] }>("GET", "/api/owner/clientes");
-    setLista(r.clientes);
+    try {
+      await api("POST", `/api/owner/clientes/${c.id}/opt-out`, {
+        nao_receber_whatsapp: !(c.nao_receber_whatsapp === 1),
+      });
+      await carregar();
+    } catch (e) {
+      setErro((e as Error).message);
+    }
   }
 
   if (selecionado) {
@@ -490,6 +652,7 @@ function ClientesTab() {
         <button class="btn-secondary" style={{ width: "auto", height: 40, padding: "0 12px" }} onClick={() => setSelecionado(null)}>
           Voltar
         </button>
+        {erro && <ErrorBox erro={erro} />}
         <h1 style={{ fontSize: 24, margin: "16px 0 8px" }}>{c?.name}</h1>
         <p style={{ margin: 0, color: "#4A4640" }} class="font-mono">{c?.phone}</p>
         <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>{c?.endereco_padrao}</p>
@@ -512,7 +675,9 @@ function ClientesTab() {
   return (
     <div>
       <h1 style={{ fontSize: 24, margin: "8px 0 16px" }}>Clientes</h1>
-      {erro && <p style={{ color: "#8B1D1D" }}>{erro}</p>}
+      {erro && <ErrorBox erro={erro} onRetry={carregar} />}
+      {carregando && lista.length === 0 && !erro && <p style={{ color: "#57534C" }}>Carregando...</p>}
+      {!carregando && lista.length === 0 && !erro && <p style={{ color: "#57534C" }}>Nenhum cliente ainda.</p>}
       {lista.map((c) => (
         <button
           key={c.id}
@@ -540,12 +705,23 @@ function CaixaTab() {
     servicos: number; taxas_visita: number; sinais: number;
   }>(null);
   const [erro, setErro] = useState("");
+  const [carregando, setCarregando] = useState(true);
 
-  useEffect(() => {
-    api<NonNullable<typeof caixa>>("GET", `/api/owner/caixa?data=${data}`)
-      .then(setCaixa)
-      .catch((e) => setErro(e.message));
-  }, [data]);
+  async function carregar(d: string) {
+    setErro("");
+    setCarregando(true);
+    try {
+      const c = await api<NonNullable<typeof caixa>>("GET", `/api/owner/caixa?data=${d}`);
+      setCaixa(c);
+    } catch (e) {
+      setCaixa(null);
+      setErro((e as Error).message || "Não foi possível carregar o caixa.");
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  useEffect(() => { carregar(data); }, [data]);
 
   return (
     <div>
@@ -557,7 +733,8 @@ function CaixaTab() {
           if (iso) setData(iso);
         }}
       />
-      {erro && <p style={{ color: "#8B1D1D" }}>{erro}</p>}
+      {erro && <ErrorBox erro={erro} onRetry={() => carregar(data)} />}
+      {carregando && !caixa && !erro && <p style={{ color: "#57534C" }}>Carregando...</p>}
       {caixa && (
         <>
           <p class="font-mono" style={{ fontSize: 32, fontWeight: 700, margin: "20px 0 4px" }}>{formatBRL(caixa.total)}</p>

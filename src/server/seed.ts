@@ -105,14 +105,24 @@ export async function seedTenant(tenant: string): Promise<void> {
       [tenant, name, email, area, color],
     );
   }
+  const tenantRow = await get<{ nome: string }>(
+    "SELECT nome FROM tenants WHERE tenant_id = ?", [tenant],
+  ).catch(() => null);
+  const nomeEmpresa = tenantRow?.nome?.trim() || "";
   await run(
     `INSERT OR IGNORE INTO configuracoes (tenant_id, nome, taxa_visita, validade_orcamento_dias)
-     VALUES (?, '', 80, 7)`,
-    [tenant],
+     VALUES (?, ?, 80, 7)`,
+    [tenant, nomeEmpresa],
   );
+  if (nomeEmpresa) {
+    await run(
+      "UPDATE configuracoes SET nome = CASE WHEN nome = '' THEN ? ELSE nome END WHERE tenant_id = ?",
+      [nomeEmpresa, tenant],
+    );
+  }
   await run(
-    "INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp) VALUES (?, '', '')",
-    [tenant],
+    "INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp) VALUES (?, ?, '')",
+    [tenant, nomeEmpresa],
   );
 }
 

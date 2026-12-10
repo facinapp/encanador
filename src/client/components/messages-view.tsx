@@ -21,11 +21,16 @@ export function MessagesView() {
   }>(null);
 
   async function carregar() {
-    const r = await api<{ mensagens: Mensagem[] }>("GET", "/api/mensagens");
-    setLista(r.mensagens);
+    setErro("");
+    try {
+      const r = await api<{ mensagens: Mensagem[] }>("GET", "/api/mensagens");
+      setLista(r.mensagens);
+    } catch (e) {
+      setErro((e as Error).message || "Não foi possível carregar as mensagens.");
+    }
   }
 
-  useEffect(() => { carregar().catch((e) => setErro(e.message)); }, []);
+  useEffect(() => { carregar(); }, []);
 
   async function criar() {
     setErro("");
@@ -83,7 +88,14 @@ export function MessagesView() {
   return (
     <div>
       <h1 style={{ fontSize: 24, margin: "8px 0 16px" }}>Mensagens</h1>
-      {erro && <p style={{ color: "#8B1D1D" }}>{erro}</p>}
+      {erro && (
+        <div style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12, marginBottom: 12 }}>
+          <p style={{ margin: 0 }}>{erro}</p>
+          <button class="btn-secondary" style={{ height: 40, marginTop: 10 }} onClick={carregar}>
+            Tentar de novo
+          </button>
+        </div>
+      )}
       <label class="label" for="titulo">Título</label>
       <input id="titulo" class="field" value={titulo} onInput={(e) => setTitulo((e.target as HTMLInputElement).value)} />
       <label class="label" for="msg" style={{ marginTop: 16 }}>Mensagem (use {"{nome}"})</label>

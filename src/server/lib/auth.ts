@@ -19,7 +19,7 @@
  * sem Access configurado, só o token do PIN entra. Nunca modo piloto.
  */
 import { get, run } from "../db.ts";
-import { signOwnerToken, verifyOwnerToken, hashPin, verifyPin, isValidPin } from "./owner-crypto.ts";
+import { signOwnerToken, verifyOwnerToken, hashPin, verifyPin, isValidPin, generateJwtSecret } from "./owner-crypto.ts";
 import { verifyAccessRequest } from "./access.ts";
 import { tenantId } from "./tenancy.ts";
 
@@ -35,7 +35,7 @@ export interface OwnerAuth {
   email?: string;
 }
 
-export { isValidPin };
+export { isValidPin, generateJwtSecret };
 
 interface OwnerAuthRow {
   pin_hash: string;
@@ -48,6 +48,26 @@ async function getOwnerAuth(tenant: string): Promise<OwnerAuthRow | null> {
     [tenant],
   ).catch(() => null);
   return row ?? null;
+}
+
+/**
+ * Garante a linha em owner_auth do tenant com um jwt_secret persistido.
+ * pin_hash vazio: só reserva o segredo da conta (não conta como PIN).
+ * Sempre devolve o segredo GUARDADO — nunca um valor só gerado em memória.
+ */
+export async function ensureOwnerAuthSecret(tenant: string): Promise<string> {
+  const existing = await getOwnerAuth(tenant);
+  if (existing?.jwt_secret) return existing.jwt_secret;
+  const secret = generateJwtSecret();
+  await run(
+    "INSERT OR IGNORE INTO owner_auth (tenant_id, pin_hash, jwt_secret) VALUES (?, '', ?)",
+    [tenant, secret],
+  );
+  const row = await getOwnerAuth(tenant);
+  if (!row?.jwt_secret) {
+    throw new Error("Não foi possível criar o segredo da conta.");
+  }
+  return row.jwt_secret;
 }
 
 function envSecret(c: { env?: Record<string, unknown> }): string | null {
@@ -88,7 +108,7 @@ export async function setupOwnerPin(
   const existing = await getOwnerAuth(tenant);
   if (existing?.pin_hash) return { ok: false, error: "PIN já criado para esta empresa." };
   if (envPin(c)) return { ok: false, error: "PIN já criado para esta empresa." };
-  const secret = crypto.randomUUID() + crypto.randomUUID();
+  const secret = generateJwtSecret();
   await run(
     `INSERT INTO owner_auth (tenant_id, pin_hash, jwt_secret) VALUES (?, ?, ?)
      ON CONFLICT(tenant_id) DO UPDATE SET pin_hash = excluded.pin_hash, updated_at = datetime('now')`,
@@ -121,28 +141,37 @@ export async function loginOwnerPin(
 
 /**
  * Valida o token do dono de um pedido. Devolve os claims ou null.
- * Ordem: JWT do Access (plano A) -> token do PIN -> modo piloto aberto
+ * Ordem: JWT do Access (plano A) -> token da conta/PIN (assinado com
+ * owner_auth.jwt_secret ou FACIN_JWT_SECRET) -> modo piloto aberto
  * (só quando não há PIN nem Access configurado).
+ *
+ * Com Bearer, o tenant efetivo é o do token (não um segredo derivado
+ * do e-mail). Assim o painel funciona logo após o cadastro, mesmo
+ * sem header x-facin-tenant, e o token do tenant A não abre o B.
  */
 export async function verifyOwner(
   c: { env?: Record<string, unknown>; req?: { header?: (name: string) => string | undefined } },
 ): Promise<OwnerClaims | null> {
-  const tenant = tenantId(c);
+  const requestTenant = tenantId(c);
   const access = await verifyAccessRequest(c);
-  if (access) return { tenant, email: access.email, iss: access.iss };
+  if (access) return { tenant: requestTenant, email: access.email, iss: access.iss };
   const auth = c.req?.header?.("authorization") ?? "";
   const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
   if (!token) {
     if (accessConfigured(c)) return null;
-    if (await ownerHasPin(c, tenant)) return null;
-    return { tenant };
+    if (await ownerHasPin(c, requestTenant)) return null;
+    return { tenant: requestTenant };
   }
-  const row = await getOwnerAuth(tenant);
+  const parsed = parseOwnerToken(token);
+  const tokenTenant = typeof parsed?.tenant === "string" && parsed.tenant.length > 0
+    ? parsed.tenant
+    : requestTenant;
+  const row = await getOwnerAuth(tokenTenant);
   const secret = envSecret(c) ?? row?.jwt_secret ?? null;
   if (!secret) return null;
-  const valid = await verifyOwnerToken(token, secret, tenant);
+  const valid = await verifyOwnerToken(token, secret, tokenTenant);
   if (!valid) return null;
-  return { tenant, iss: "pin" };
+  return { tenant: tokenTenant, iss: "pin" };
 }
 
 /** Guarda de rota do dono: sem login válido, 401. */
