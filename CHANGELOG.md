@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Painel Onda 3: front decomposto em uma tela por módulo (`Hoje`,
+  `Solicitações`, `Orçamentos`, `Visitas`, `Tipos de serviço`, `Prestadores`,
+  `Clientes`, `Caixa`, `Mensagens`, `Ajustes`), com menu **Mais**, primitivas
+  (cartão, vazio, esqueleto, erro com retry) e login/landing com identidade do
+  negócio. Sem mudança de API, schema ou `wrangler.toml`.
 - `requireOwnerStrict` aceita Access JWT ou token da conta/PIN; com Access
   configurado, sem credencial válida é 401 (o login do produto sustenta o
   painel sozinho). `getSettings` usa `tenants.nome` quando o nome nas
