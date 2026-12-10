@@ -1,6 +1,7 @@
-/** Configurações: taxa de visita, validade do orçamento, expediente, sinal. */
+/** Ajustes: taxa de visita, validade do orçamento, expediente, sinal. */
 import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
+import { ErrorRetry, Skeleton, ScreenTitle, OkBanner } from "./ui";
 
 interface Settings {
   nome: string;
@@ -53,34 +54,37 @@ export function SettingsView() {
   }
 
   if (carregando && !s) {
-    return <p style={{ color: "#57534C" }}>Carregando...</p>;
+    return (
+      <div class="screen">
+        <ScreenTitle title="Ajustes" />
+        <Skeleton rows={5} />
+      </div>
+    );
   }
 
   if (!s) {
     return (
-      <div>
-        <h1 style={{ fontSize: 24, margin: "8px 0 16px" }}>Configurações</h1>
-        <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>
-          {erro || "Não foi possível carregar as configurações."}
-        </p>
-        <button class="btn-primary" style={{ marginTop: 16 }} onClick={carregar}>
-          Tentar de novo
-        </button>
+      <div class="screen">
+        <ScreenTitle title="Ajustes" />
+        <ErrorRetry erro={erro || "Não foi possível carregar as configurações."} onRetry={carregar} />
       </div>
     );
   }
 
   return (
-    <div>
-      <h1 style={{ fontSize: 24, margin: "8px 0 16px" }}>Configurações</h1>
-      {erro && <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>{erro}</p>}
-      {ok && <p style={{ color: "#0D4F2F", background: "#E3F1EA", borderRadius: 12, padding: 12 }}>{ok}</p>}
+    <div class="screen">
+      <ScreenTitle title="Ajustes" subtitle="Empresa, expediente, taxa e sinal." />
+      {erro && <ErrorRetry erro={erro} />}
+      {ok && <OkBanner>{ok}</OkBanner>}
 
       <label class="label" for="nome">Nome da empresa</label>
       <input id="nome" class="field" value={s.nome} onInput={(e) => setS({ ...s, nome: (e.target as HTMLInputElement).value })} placeholder="Nome que aparece na página pública" />
 
       <label class="label" for="whatsapp" style={{ marginTop: 16 }}>WhatsApp</label>
       <input id="whatsapp" class="field" value={s.whatsapp} onInput={(e) => setS({ ...s, whatsapp: (e.target as HTMLInputElement).value })} placeholder="Somente se você já tiver" />
+
+      <label class="label" for="endereco" style={{ marginTop: 16 }}>Endereço</label>
+      <input id="endereco" class="field" value={s.endereco} onInput={(e) => setS({ ...s, endereco: (e.target as HTMLInputElement).value })} placeholder="Rua, número, bairro" />
 
       <label class="label" for="taxa" style={{ marginTop: 16 }}>Taxa de visita (R$)</label>
       <input
@@ -136,12 +140,12 @@ export function SettingsView() {
         onInput={(e) => setS({ ...s, retorno_dias: Number((e.target as HTMLInputElement).value) })}
       />
 
-      <h2 style={{ fontSize: 19, margin: "28px 0 12px" }}>Expediente</h2>
+      <h2 class="section-h">Expediente</h2>
       {(s.dias_semana ?? []).map((dia, i) => {
         const h = s.horarios[String(i)] ?? { aberto: false, inicio: "07:00", fim: "18:00" };
         return (
-          <div key={i} style={{ marginBottom: 12, paddingBottom: 12, borderBottom: "1px solid #D4CEC2" }}>
-            <label style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 500 }}>
+          <div key={i} class="service-row">
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 500, minHeight: 48 }}>
               <input
                 type="checkbox"
                 checked={h.aberto}
@@ -156,7 +160,7 @@ export function SettingsView() {
               {dia}
             </label>
             {h.aberto && (
-              <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+              <div class="btn-row" style={{ marginTop: 8 }}>
                 <input
                   class="field font-mono"
                   value={h.inicio}
@@ -179,7 +183,7 @@ export function SettingsView() {
         );
       })}
 
-      <button class="btn-primary" style={{ marginTop: 20 }} onClick={salvar}>Salvar</button>
+      <button type="button" class="btn-primary" style={{ marginTop: 20 }} onClick={salvar}>Salvar</button>
     </div>
   );
 }

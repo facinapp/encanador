@@ -1,6 +1,7 @@
 /** Mensagens manuais do dono com {nome}. */
 import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
+import { ErrorRetry, EmptyState, Skeleton, ScreenTitle, Card, BackButton } from "./ui";
 
 interface Mensagem {
   id: number;
@@ -15,6 +16,7 @@ export function MessagesView() {
   const [titulo, setTitulo] = useState("");
   const [mensagem, setMensagem] = useState("");
   const [erro, setErro] = useState("");
+  const [carregando, setCarregando] = useState(true);
   const [detalhe, setDetalhe] = useState<null | {
     id: number; titulo: string; mensagem: string;
     envios: Array<{ id: number; cliente_name: string; mensagem: string; whatsapp_link: string; status: string }>;
@@ -22,11 +24,14 @@ export function MessagesView() {
 
   async function carregar() {
     setErro("");
+    setCarregando(true);
     try {
       const r = await api<{ mensagens: Mensagem[] }>("GET", "/api/mensagens");
       setLista(r.mensagens);
     } catch (e) {
       setErro((e as Error).message || "Não foi possível carregar as mensagens.");
+    } finally {
+      setCarregando(false);
     }
   }
 
@@ -45,8 +50,13 @@ export function MessagesView() {
   }
 
   async function abrir(id: number) {
-    const r = await api<typeof detalhe & object>("GET", `/api/mensagens/${id}`);
-    setDetalhe(r as NonNullable<typeof detalhe>);
+    setErro("");
+    try {
+      const r = await api<typeof detalhe & object>("GET", `/api/mensagens/${id}`);
+      setDetalhe(r as NonNullable<typeof detalhe>);
+    } catch (e) {
+      setErro((e as Error).message);
+    }
   }
 
   async function marcarEnviado(mensagemId: number, envioId: number) {
@@ -57,21 +67,23 @@ export function MessagesView() {
 
   if (detalhe) {
     return (
-      <div>
-        <button class="btn-secondary" style={{ width: "auto", height: 40, padding: "0 12px" }} onClick={() => setDetalhe(null)}>
-          Voltar
-        </button>
-        <h1 style={{ fontSize: 24, margin: "16px 0 8px" }}>{detalhe.titulo}</h1>
+      <div class="screen">
+        <BackButton onClick={() => setDetalhe(null)} />
+        {erro && <ErrorRetry erro={erro} />}
+        <h1 class="screen-h1" style={{ marginTop: 16 }}>{detalhe.titulo}</h1>
+        {detalhe.envios.length === 0 && (
+          <EmptyState title="Nenhum envio" body="Esta mensagem ainda não gerou envios para clientes." />
+        )}
         {detalhe.envios.map((e) => (
-          <div key={e.id} style={{ marginBottom: 12, paddingBottom: 12, borderBottom: "1px solid #D4CEC2" }}>
+          <Card key={e.id}>
             <p style={{ margin: 0, fontWeight: 600 }}>{e.cliente_name}</p>
-            <p style={{ margin: "6px 0", color: "#4A4640", fontSize: 14, whiteSpace: "pre-wrap" }}>{e.mensagem}</p>
+            <p class="muted" style={{ margin: "6px 0", whiteSpace: "pre-wrap" }}>{e.mensagem}</p>
             {e.status === "pendente" && e.whatsapp_link && (
-              <div style={{ display: "flex", gap: 8 }}>
-                <a class="btn-primary" style={{ textDecoration: "none", height: 40 }} href={e.whatsapp_link} target="_blank" rel="noreferrer">
+              <div class="btn-row">
+                <a class="btn-primary" style={{ textDecoration: "none", height: 48 }} href={e.whatsapp_link} target="_blank" rel="noreferrer">
                   Abrir WhatsApp
                 </a>
-                <button class="btn-secondary" style={{ height: 40 }} onClick={() => marcarEnviado(detalhe.id, e.id)}>
+                <button type="button" class="btn-secondary" style={{ height: 48 }} onClick={() => marcarEnviado(detalhe.id, e.id)}>
                   Marquei enviado
                 </button>
               </div>
@@ -79,23 +91,17 @@ export function MessagesView() {
             {e.status === "enviado" && (
               <span class="pill" style={{ background: "#E3F1EA", color: "#0D4F2F" }}>Enviado</span>
             )}
-          </div>
+          </Card>
         ))}
       </div>
     );
   }
 
   return (
-    <div>
-      <h1 style={{ fontSize: 24, margin: "8px 0 16px" }}>Mensagens</h1>
-      {erro && (
-        <div style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12, marginBottom: 12 }}>
-          <p style={{ margin: 0 }}>{erro}</p>
-          <button class="btn-secondary" style={{ height: 40, marginTop: 10 }} onClick={carregar}>
-            Tentar de novo
-          </button>
-        </div>
-      )}
+    <div class="screen">
+      <ScreenTitle title="Mensagens" subtitle="Avisos manuais com o nome do cliente." />
+      {erro && <ErrorRetry erro={erro} onRetry={carregar} />}
+      {carregando && lista.length === 0 && !erro && <Skeleton rows={3} />}
       <label class="label" for="titulo">Título</label>
       <input id="titulo" class="field" value={titulo} onInput={(e) => setTitulo((e.target as HTMLInputElement).value)} />
       <label class="label" for="msg" style={{ marginTop: 16 }}>Mensagem (use {"{nome}"})</label>
@@ -103,30 +109,24 @@ export function MessagesView() {
         id="msg"
         value={mensagem}
         onInput={(e) => setMensagem((e.target as HTMLTextAreaElement).value)}
-        style={{
-          width: "100%", minHeight: 100, borderRadius: 12, background: "#FAF8F4",
-          border: "1px solid #B5AEA0", padding: 16, fontSize: 16, fontFamily: "inherit",
-        }}
+        class="field-area"
       />
-      <button class="btn-primary" style={{ marginTop: 16 }} onClick={criar}>Criar mensagem</button>
+      <button type="button" class="btn-primary" style={{ marginTop: 16 }} onClick={criar}>Criar mensagem</button>
 
-      <h2 style={{ fontSize: 19, margin: "28px 0 12px" }}>Lista</h2>
+      <h2 class="section-h">Lista</h2>
+      {!carregando && lista.length === 0 && !erro && (
+        <EmptyState
+          title="Nenhuma mensagem ainda"
+          body="Escreva um aviso com {nome} e envie para a lista de clientes."
+        />
+      )}
       {lista.map((m) => (
-        <button
-          key={m.id}
-          type="button"
-          onClick={() => abrir(m.id)}
-          style={{
-            display: "block", width: "100%", textAlign: "left", marginBottom: 10,
-            padding: 16, borderRadius: 12, border: "1px solid #D4CEC2", background: "#FAF8F4",
-            cursor: "pointer", fontFamily: "inherit",
-          }}
-        >
+        <Card key={m.id} as="button" onClick={() => abrir(m.id)}>
           <p style={{ margin: 0, fontWeight: 600 }}>{m.titulo}</p>
-          <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 13 }}>
+          <p class="muted-sm" style={{ margin: "4px 0 0" }}>
             {m.enviados}/{m.envios} enviados
           </p>
-        </button>
+        </Card>
       ))}
     </div>
   );
