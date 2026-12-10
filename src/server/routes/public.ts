@@ -3,27 +3,40 @@
  *
  * Tudo aqui é público por natureza: tipos de serviço, dados da empresa e
  * a solicitação em si. O tenant vem de `?tenant=` (vitrine) ou do host.
- * Nada aqui toca dado do dono.
+ * Nada aqui toca dado do dono. Catálogo e confirmação sempre filtram
+ * por tenant_id: nenhum item de outro tenant vaza.
  */
 import { Hono } from "hono";
-import { get, query } from "../db.ts";
+import { get, query, run } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
 import { getSettings } from "../lib/settings.ts";
 import { createSolicitacao } from "../lib/create-solicitacao.ts";
-import { getSolicitacaoByIdentifier, listSolicitacoesForCliente } from "../lib/solicitacoes.ts";
+import {
+  getSolicitacaoByIdentifier, listSolicitacoesForCliente, canTransition, setStatus,
+} from "../lib/solicitacoes.ts";
 import { digitsOnly, isValidPhoneBR } from "../../shared/format.ts";
 import { ensureSeeded } from "../seed.ts";
 
 export const publicRoutes = new Hono();
 
+async function nomePublico(tenant: string, c: { env?: Record<string, unknown> }): Promise<string> {
+  const settings = await getSettings(tenant);
+  if (settings.nome) return settings.nome;
+  const row = await get<{ nome: string }>(
+    "SELECT nome FROM tenants WHERE tenant_id = ?", [tenant],
+  ).catch(() => null);
+  if (row?.nome) return row.nome;
+  return (c.env?.FACIN_SHOP_NAME as string) || "Encanador Piloto";
+}
+
 publicRoutes.get("/api/public/loja", async (c) => {
   await ensureSeeded();
   const tenant = tenantId(c);
   const settings = await getSettings(tenant);
-  const shopName = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Encanador Piloto";
+  const nome = await nomePublico(tenant, c);
   return c.json({
     tenant,
-    nome: settings.nome || shopName,
+    nome,
     whatsapp: settings.whatsapp,
     endereco: settings.endereco,
     horarios: settings.horarios,
@@ -95,15 +108,65 @@ publicRoutes.get("/api/public/minhas-solicitacoes", async (c) => {
   return c.json({ solicitacoes: rows });
 });
 
+publicRoutes.get("/api/public/solicitacoes/:identifier", async (c) => {
+  await ensureSeeded();
+  const tenant = tenantId(c);
+  const identifier = String(c.req.param("identifier") ?? "").trim().toUpperCase();
+  const telefone = digitsOnly(c.req.query("telefone") ?? "");
+  if (!isValidPhoneBR(telefone)) return c.json({ error: "Informe o telefone com DDD." }, 400);
+  const solicitacao = await getSolicitacaoByIdentifier(tenant, identifier);
+  if (!solicitacao) return c.json({ error: "Solicitação não encontrada." }, 404);
+  if (digitsOnly(solicitacao.cliente_phone) !== telefone) {
+    return c.json({ error: "Solicitação não encontrada." }, 404);
+  }
+  return c.json({ solicitacao });
+});
+
+publicRoutes.post("/api/public/solicitacoes/:identifier/cancelar", async (c) => {
+  await ensureSeeded();
+  const tenant = tenantId(c);
+  const identifier = String(c.req.param("identifier") ?? "").trim().toUpperCase();
+  const body = await c.req.json().catch(() => null) as { telefone?: string } | null;
+  const telefone = digitsOnly(body?.telefone ?? c.req.query("telefone") ?? "");
+  if (!isValidPhoneBR(telefone)) return c.json({ error: "Informe o telefone com DDD." }, 400);
+  const solicitacao = await getSolicitacaoByIdentifier(tenant, identifier);
+  if (!solicitacao || digitsOnly(solicitacao.cliente_phone) !== telefone) {
+    return c.json({ error: "Solicitação não encontrada." }, 404);
+  }
+  if (solicitacao.status === "cancelada") {
+    return c.json({ ok: true, solicitacao });
+  }
+  if (!canTransition(solicitacao.status, "cancelada")) {
+    return c.json({ error: "Esta solicitação não pode mais ser cancelada." }, 400);
+  }
+  await setStatus(tenant, solicitacao.id, "cancelada");
+  const visitas = await query<{ id: number }>(
+    "SELECT id FROM visitas WHERE tenant_id = ? AND solicitacao_id = ? AND status != 'cancelada'",
+    [tenant, solicitacao.id],
+  );
+  for (const v of visitas) {
+    await run(
+      "UPDATE visitas SET status = 'cancelada', updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
+      [v.id, tenant],
+    );
+    await run(
+      "UPDATE lembretes_fila SET status = 'cancelado' WHERE tenant_id = ? AND visita_id = ? AND status = 'pendente'",
+      [tenant, v.id],
+    );
+  }
+  const updated = await getSolicitacaoByIdentifier(tenant, identifier);
+  return c.json({ ok: true, solicitacao: updated });
+});
+
 publicRoutes.get("/api/public/auth-config", async (c) => {
   const tenant = tenantId(c);
-  const settings = await getSettings(tenant);
+  const shopName = await nomePublico(tenant, c);
   return c.json({
     tenant,
     google: true,
     emailSenha: true,
     pin: true,
-    shopName: settings.nome || (c.env?.FACIN_SHOP_NAME as string) || "Encanador Piloto",
+    shopName,
   });
 });
 
@@ -112,5 +175,10 @@ publicRoutes.get("/api/public/tenant", async (c) => {
   const row = await get<{ nome: string; whatsapp: string }>(
     "SELECT nome, whatsapp FROM tenants WHERE tenant_id = ?", [tenant],
   ).catch(() => null);
-  return c.json({ tenant, nome: row?.nome ?? "", whatsapp: row?.whatsapp ?? "" });
+  const settings = await getSettings(tenant);
+  return c.json({
+    tenant,
+    nome: settings.nome || row?.nome || "",
+    whatsapp: settings.whatsapp || row?.whatsapp || "",
+  });
 });

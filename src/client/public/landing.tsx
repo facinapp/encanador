@@ -1,6 +1,7 @@
-/** Landing do encanador — vitrine pública + entrada da solicitação. */
+/** Landing do encanador: vitrine pública + entrada da solicitação. */
 import { useEffect, useState } from "preact/hooks";
 import { api, type TipoServico, type Prestador } from "../api";
+import { formatBRL } from "../../shared/format";
 
 export function Landing() {
   const [nome, setNome] = useState("Encanador Piloto");
@@ -8,21 +9,27 @@ export function Landing() {
   const [prestadores, setPrestadores] = useState<Prestador[]>([]);
   const [taxa, setTaxa] = useState(80);
   const [erro, setErro] = useState("");
+  const [carregando, setCarregando] = useState(true);
 
-  useEffect(() => {
-    api<{ nome: string; taxa_visita?: number }>("GET", "/api/public/loja")
-      .then((d) => {
-        setNome(d.nome || "Encanador Piloto");
-        if (typeof d.taxa_visita === "number") setTaxa(d.taxa_visita);
-      })
-      .catch(() => {});
-    api<{ tipos: TipoServico[] }>("GET", "/api/public/tipos-servico")
-      .then((d) => setTipos(d.tipos))
-      .catch((e) => setErro(e.message));
-    api<{ prestadores: Prestador[] }>("GET", "/api/public/prestadores")
-      .then((d) => setPrestadores(d.prestadores))
-      .catch(() => {});
-  }, []);
+  async function carregar() {
+    setErro("");
+    setCarregando(true);
+    try {
+      const loja = await api<{ nome: string; taxa_visita?: number }>("GET", "/api/public/loja");
+      setNome(loja.nome || "Encanador Piloto");
+      if (typeof loja.taxa_visita === "number") setTaxa(loja.taxa_visita);
+      const t = await api<{ tipos: TipoServico[] }>("GET", "/api/public/tipos-servico");
+      setTipos(t.tipos);
+      const p = await api<{ prestadores: Prestador[] }>("GET", "/api/public/prestadores");
+      setPrestadores(p.prestadores);
+    } catch (e) {
+      setErro((e as Error).message || "Não foi possível carregar a página.");
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  useEffect(() => { carregar(); }, []);
 
   const hidraulica = tipos.filter((t) => t.area === "hidraulica");
   const eletrica = tipos.filter((t) => t.area === "eletrica");
@@ -41,7 +48,18 @@ export function Landing() {
         Pedir um serviço
       </a>
 
-      {erro && <p style={{ color: "#8B1D1D" }}>{erro}</p>}
+      {erro && (
+        <div style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12, marginBottom: 12 }}>
+          <p style={{ margin: 0 }}>{erro}</p>
+          <button class="btn-secondary" style={{ height: 40, marginTop: 10 }} onClick={carregar}>
+            Tentar de novo
+          </button>
+        </div>
+      )}
+
+      {carregando && tipos.length === 0 && !erro && (
+        <p style={{ color: "#57534C" }}>Carregando serviços...</p>
+      )}
 
       <h2 style={{ fontSize: 19, margin: "28px 0 12px" }}>Hidráulica</h2>
       {hidraulica.map((t) => (
@@ -78,7 +96,7 @@ export function Landing() {
       <div style={{ marginTop: 28, padding: 16, background: "#E3F1EA", borderRadius: 12 }}>
         <p style={{ margin: 0, fontWeight: 600 }}>Visita técnica</p>
         <p style={{ margin: "6px 0 0", color: "#4A4640", fontSize: 15 }}>
-          Taxa de {(taxa ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} na visita.
+          Taxa de {formatBRL(taxa ?? 0)} na visita.
           Esse valor é abatido do serviço quando você aprova o orçamento.
         </p>
       </div>

@@ -16,7 +16,8 @@ export function setToken(token: string | null, tenant?: string): void {
     if (token) localStorage.setItem(TOKEN_KEY, token);
     else localStorage.removeItem(TOKEN_KEY);
     if (tenant) localStorage.setItem(TENANT_KEY, tenant);
-  } catch { /* sem storage — segue sem sessão */ }
+    if (!token) localStorage.removeItem(TENANT_KEY);
+  } catch { /* sem storage: segue sem sessão */ }
 }
 
 export function getTenant(): string | null {
@@ -27,20 +28,55 @@ export function getTenant(): string | null {
   }
 }
 
-export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
+/** Tenant da URL pública (?tenant= ou /p/<slug>). */
+export function tenantFromLocation(): string {
+  try {
+    const q = new URLSearchParams(window.location.search).get("tenant");
+    if (q && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(q)) return q;
+    const parts = window.location.pathname.split("/").filter(Boolean);
+    if (parts[0] === "p" && parts[1] && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(parts[1])) {
+      return parts[1];
+    }
+  } catch { /* sem window */ }
+  return "";
+}
+
+function withTenantQuery(path: string): string {
+  const tenant = tenantFromLocation() || getTenant() || "";
+  if (!tenant) return path;
+  if (/[?&]tenant=/.test(path)) return path;
+  return path.includes("?") ? `${path}&tenant=${encodeURIComponent(tenant)}` : `${path}?tenant=${encodeURIComponent(tenant)}`;
+}
+
+export async function api<T>(method: string, path: string, body?: unknown, opts?: { timeoutMs?: number }): Promise<T> {
   const token = getToken();
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (token) headers.authorization = `Bearer ${token}`;
-  const res = await fetch(path, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error((data as { error?: string }).error || `Erro ${res.status}`);
+  const tenant = getTenant() || tenantFromLocation();
+  if (tenant) headers["x-facin-tenant"] = tenant;
+  const timeoutMs = opts?.timeoutMs ?? 12_000;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(withTenantQuery(path), {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: ctrl.signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error((data as { error?: string }).error || `Erro ${res.status}`);
+    }
+    return data as T;
+  } catch (e) {
+    if ((e as Error).name === "AbortError") {
+      throw new Error("A requisição demorou demais. Tente de novo.");
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
   }
-  return data as T;
 }
 
 export interface TipoServico {

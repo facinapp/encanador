@@ -196,20 +196,31 @@ export async function caixaDoDia(tenant: string, dateISO: string): Promise<Caixa
   let taxasVisita = 0;
   let sinaisTotal = 0;
 
+  // Uma query só para as visitas de execução dos concluídos (sem N+1).
+  const concluidoIds = concluidos.map((r) => r.id);
+  const visitasExecAll = concluidoIds.length === 0
+    ? []
+    : await query<{ solicitacao_id: number; prestador_id: number; prestador_name: string }>(
+      `SELECT v.solicitacao_id, v.prestador_id, COALESCE(p.name, '') as prestador_name
+       FROM visitas v LEFT JOIN prestadores p ON p.id = v.prestador_id
+       WHERE v.tenant_id = ? AND v.tipo = 'execucao' AND v.status != 'cancelada'
+         AND v.solicitacao_id IN (${concluidoIds.map(() => "?").join(", ")})`,
+      [tenant, ...concluidoIds],
+    );
+  const visitasPorSolicitacao = new Map<number, Array<{ prestador_id: number; prestador_name: string }>>();
+  for (const v of visitasExecAll) {
+    const list = visitasPorSolicitacao.get(v.solicitacao_id) ?? [];
+    list.push({ prestador_id: v.prestador_id, prestador_name: v.prestador_name });
+    visitasPorSolicitacao.set(v.solicitacao_id, list);
+  }
+
   for (const row of concluidos) {
     const forma = row.forma_pagamento || "não informado";
     // O total do serviço já desconta a taxa abatida no orçamento aprovado.
     porForma[forma] = (porForma[forma] ?? 0) + row.total;
     total += row.total;
     servicos += 1;
-    // Visitas de execução do dia, por técnico.
-    const visitasExec = await query<{ prestador_id: number; prestador_name: string }>(
-      `SELECT v.prestador_id, COALESCE(p.name, '') as prestador_name
-       FROM visitas v LEFT JOIN prestadores p ON p.id = v.prestador_id
-       WHERE v.tenant_id = ? AND v.solicitacao_id = ? AND v.tipo = 'execucao' AND v.status != 'cancelada'`,
-      [tenant, row.id],
-    );
-    for (const v of visitasExec) {
+    for (const v of visitasPorSolicitacao.get(row.id) ?? []) {
       const entry = prestadorMap.get(v.prestador_id) ?? { prestador_name: v.prestador_name, total: 0, visitas: 0 };
       entry.total += row.total;
       entry.visitas += 1;

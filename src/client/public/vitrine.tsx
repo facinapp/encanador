@@ -1,6 +1,7 @@
-/** Página pública /p/<slug> — um link por empresa. */
+/** Página pública /p/<slug>: um link por empresa. */
 import { useEffect, useState } from "preact/hooks";
 import { api, type TipoServico } from "../api";
+import { formatBRL } from "../../shared/format";
 
 function slugFromPath(): string {
   const parts = window.location.pathname.split("/").filter(Boolean);
@@ -13,29 +14,45 @@ export function Vitrine() {
   const [tipos, setTipos] = useState<TipoServico[]>([]);
   const [taxa, setTaxa] = useState(80);
   const [erro, setErro] = useState("");
+  const [carregando, setCarregando] = useState(true);
 
-  useEffect(() => {
+  async function carregar() {
+    setErro("");
+    setCarregando(true);
     const q = `?tenant=${encodeURIComponent(slug)}`;
-    api<{ nome: string; taxa_visita?: number }>("GET", `/api/public/loja${q}`)
-      .then((d) => {
-        setNome(d.nome || slug);
-        if (typeof d.taxa_visita === "number") setTaxa(d.taxa_visita);
-      })
-      .catch((e) => setErro(e.message));
-    api<{ tipos: TipoServico[] }>("GET", `/api/public/tipos-servico${q}`)
-      .then((d) => setTipos(d.tipos))
-      .catch(() => {});
-  }, [slug]);
+    try {
+      const loja = await api<{ nome: string; taxa_visita?: number; tenant?: string }>("GET", `/api/public/loja${q}`);
+      setNome(loja.nome || slug);
+      if (typeof loja.taxa_visita === "number") setTaxa(loja.taxa_visita);
+      const t = await api<{ tipos: TipoServico[] }>("GET", `/api/public/tipos-servico${q}`);
+      setTipos(t.tipos);
+    } catch (e) {
+      setErro((e as Error).message || "Não foi possível carregar esta empresa.");
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  useEffect(() => { carregar(); }, [slug]);
 
   return (
     <div style={{ maxWidth: 480, margin: "0 auto", padding: 20, minHeight: "100dvh" }}>
       <p style={{ margin: 0, fontWeight: 700, fontSize: 28, color: "#12663D" }}>facin</p>
-      <h1 style={{ fontSize: 32, margin: "12px 0 8px", letterSpacing: "-0.02em" }}>{nome || "Carregando..."}</h1>
+      <h1 style={{ fontSize: 32, margin: "12px 0 8px", letterSpacing: "-0.02em" }}>
+        {nome || (carregando ? "Carregando..." : slug)}
+      </h1>
       <p style={{ margin: 0, color: "#4A4640", fontSize: 17 }}>
         Peça hidráulica ou elétrica. Orçamento na mão antes do serviço.
       </p>
 
-      {erro && <p style={{ color: "#8B1D1D" }}>{erro}</p>}
+      {erro && (
+        <div style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12, margin: "16px 0" }}>
+          <p style={{ margin: 0 }}>{erro}</p>
+          <button class="btn-secondary" style={{ height: 40, marginTop: 10 }} onClick={carregar}>
+            Tentar de novo
+          </button>
+        </div>
+      )}
 
       <a
         href={`/solicitar?tenant=${encodeURIComponent(slug)}`}
@@ -46,6 +63,12 @@ export function Vitrine() {
       </a>
 
       <h2 style={{ fontSize: 19, margin: "24px 0 12px" }}>Serviços</h2>
+      {carregando && tipos.length === 0 && !erro && (
+        <p style={{ color: "#57534C" }}>Carregando serviços...</p>
+      )}
+      {!carregando && tipos.length === 0 && !erro && (
+        <p style={{ color: "#57534C" }}>Nenhum serviço cadastrado nesta empresa.</p>
+      )}
       {tipos.map((t) => (
         <div key={t.id} style={{ marginBottom: 14, paddingBottom: 10, borderBottom: "1px solid #D4CEC2" }}>
           <p style={{ margin: 0, fontWeight: 600 }}>{t.nome}</p>
@@ -54,8 +77,7 @@ export function Vitrine() {
       ))}
 
       <p style={{ marginTop: 24, color: "#57534C", fontSize: 14 }}>
-        Taxa de visita: {(taxa ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
-        , abatida do orçamento aprovado.
+        Taxa de visita: {formatBRL(taxa ?? 0)}, abatida do orçamento aprovado.
       </p>
 
       <footer style={{ marginTop: 32, paddingTop: 16, borderTop: "1px solid #D4CEC2", color: "#57534C", fontSize: 14 }}>

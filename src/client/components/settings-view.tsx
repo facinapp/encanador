@@ -22,12 +22,23 @@ export function SettingsView() {
   const [s, setS] = useState<Settings | null>(null);
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
+  const [carregando, setCarregando] = useState(true);
 
-  useEffect(() => {
-    api<Settings>("GET", "/api/settings")
-      .then(setS)
-      .catch((e) => setErro(e.message));
-  }, []);
+  async function carregar() {
+    setErro("");
+    setCarregando(true);
+    try {
+      const data = await api<Settings>("GET", "/api/settings");
+      setS(data);
+    } catch (e) {
+      setS(null);
+      setErro((e as Error).message || "Não foi possível carregar as configurações.");
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  useEffect(() => { carregar(); }, []);
 
   async function salvar() {
     if (!s) return;
@@ -41,7 +52,23 @@ export function SettingsView() {
     }
   }
 
-  if (!s) return <p style={{ color: "#57534C" }}>Carregando...</p>;
+  if (carregando && !s) {
+    return <p style={{ color: "#57534C" }}>Carregando...</p>;
+  }
+
+  if (!s) {
+    return (
+      <div>
+        <h1 style={{ fontSize: 24, margin: "8px 0 16px" }}>Configurações</h1>
+        <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>
+          {erro || "Não foi possível carregar as configurações."}
+        </p>
+        <button class="btn-primary" style={{ marginTop: 16 }} onClick={carregar}>
+          Tentar de novo
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div>
@@ -50,10 +77,10 @@ export function SettingsView() {
       {ok && <p style={{ color: "#0D4F2F", background: "#E3F1EA", borderRadius: 12, padding: 12 }}>{ok}</p>}
 
       <label class="label" for="nome">Nome da empresa</label>
-      <input id="nome" class="field" value={s.nome} onInput={(e) => setS({ ...s, nome: (e.target as HTMLInputElement).value })} />
+      <input id="nome" class="field" value={s.nome} onInput={(e) => setS({ ...s, nome: (e.target as HTMLInputElement).value })} placeholder="Nome que aparece na página pública" />
 
       <label class="label" for="whatsapp" style={{ marginTop: 16 }}>WhatsApp</label>
-      <input id="whatsapp" class="field" value={s.whatsapp} onInput={(e) => setS({ ...s, whatsapp: (e.target as HTMLInputElement).value })} />
+      <input id="whatsapp" class="field" value={s.whatsapp} onInput={(e) => setS({ ...s, whatsapp: (e.target as HTMLInputElement).value })} placeholder="Somente se você já tiver" />
 
       <label class="label" for="taxa" style={{ marginTop: 16 }}>Taxa de visita (R$)</label>
       <input

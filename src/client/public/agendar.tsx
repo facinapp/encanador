@@ -1,11 +1,12 @@
 /** Solicitação pública em 3 passos: tipo → endereço/problema → dados. */
 import { useEffect, useState } from "preact/hooks";
-import { api, type TipoServico } from "../api";
+import { api, tenantFromLocation, type TipoServico, type Solicitacao } from "../api";
 import { formatPhoneBR, isValidPhoneBR, digitsOnly } from "../../shared/format";
 
-type Passo = 1 | 2 | 3 | "ok";
+type Passo = 1 | 2 | 3 | "ok" | "minhas";
 
 export function Solicitar() {
+  const tenant = tenantFromLocation();
   const [passo, setPasso] = useState<Passo>(1);
   const [tipos, setTipos] = useState<TipoServico[]>([]);
   const [tipoId, setTipoId] = useState(0);
@@ -16,17 +17,28 @@ export function Solicitar() {
   const [email, setEmail] = useState("");
   const [erro, setErro] = useState("");
   const [enviando, setEnviando] = useState(false);
+  const [carregando, setCarregando] = useState(true);
   const [identifier, setIdentifier] = useState("");
   const [shopName, setShopName] = useState("Encanador Piloto");
+  const [minhas, setMinhas] = useState<Solicitacao[]>([]);
+  const [consultaTel, setConsultaTel] = useState("");
 
-  useEffect(() => {
-    api<{ tipos: TipoServico[] }>("GET", "/api/public/tipos-servico")
-      .then((d) => setTipos(d.tipos))
-      .catch((e) => setErro(e.message));
-    api<{ nome: string }>("GET", "/api/public/loja")
-      .then((d) => setShopName(d.nome || "Encanador Piloto"))
-      .catch(() => {});
-  }, []);
+  async function carregarCatalogo() {
+    setErro("");
+    setCarregando(true);
+    try {
+      const d = await api<{ tipos: TipoServico[] }>("GET", "/api/public/tipos-servico");
+      setTipos(d.tipos);
+      const loja = await api<{ nome: string }>("GET", "/api/public/loja");
+      setShopName(loja.nome || "Encanador Piloto");
+    } catch (e) {
+      setErro((e as Error).message || "Não foi possível carregar os serviços.");
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  useEffect(() => { carregarCatalogo(); }, [tenant]);
 
   const tipoEscolhido = tipos.find((t) => t.id === tipoId);
 
@@ -47,7 +59,44 @@ export function Solicitar() {
         descricao_problema: descricao,
       });
       setIdentifier(res.identifier);
+      setConsultaTel(telefone);
       setPasso("ok");
+    } catch (e) {
+      setErro((e as Error).message);
+    } finally {
+      setEnviando(false);
+    }
+  }
+
+  async function carregarMinhas() {
+    setErro("");
+    if (!isValidPhoneBR(digitsOnly(consultaTel))) {
+      setErro("Informe o telefone com DDD.");
+      return;
+    }
+    setEnviando(true);
+    try {
+      const r = await api<{ solicitacoes: Solicitacao[] }>(
+        "GET",
+        `/api/public/minhas-solicitacoes?telefone=${encodeURIComponent(digitsOnly(consultaTel))}`,
+      );
+      setMinhas(r.solicitacoes);
+      setPasso("minhas");
+    } catch (e) {
+      setErro((e as Error).message);
+    } finally {
+      setEnviando(false);
+    }
+  }
+
+  async function cancelarPedido(id: string) {
+    setErro("");
+    setEnviando(true);
+    try {
+      await api("POST", `/api/public/solicitacoes/${encodeURIComponent(id)}/cancelar`, {
+        telefone: digitsOnly(consultaTel),
+      });
+      await carregarMinhas();
     } catch (e) {
       setErro((e as Error).message);
     } finally {
@@ -64,9 +113,61 @@ export function Solicitar() {
           Sua solicitação <span class="font-mono" style={{ fontWeight: 600 }}>{identifier}</span> entrou na fila da {shopName}.
           Em breve você recebe o orçamento pelo WhatsApp.
         </p>
-        <a href="/" class="btn-secondary" style={{ textDecoration: "none", marginTop: 24 }}>
+        <button class="btn-primary" style={{ marginTop: 24 }} onClick={carregarMinhas}>
+          Ver e cancelar meus pedidos
+        </button>
+        <a
+          href={tenant ? `/solicitar?tenant=${encodeURIComponent(tenant)}` : "/solicitar"}
+          class="btn-secondary"
+          style={{ textDecoration: "none", marginTop: 12 }}
+        >
+          Novo pedido
+        </a>
+        <a
+          href={tenant ? `/p/${encodeURIComponent(tenant)}` : "/"}
+          class="btn-secondary"
+          style={{ textDecoration: "none", marginTop: 12 }}
+        >
           Voltar
         </a>
+      </div>
+    );
+  }
+
+  if (passo === "minhas") {
+    return (
+      <div style={{ maxWidth: 480, margin: "0 auto", padding: 20, minHeight: "100dvh" }}>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 24, color: "#12663D" }}>facin</p>
+        <h1 style={{ fontSize: 24, margin: "16px 0 8px" }}>Meus pedidos</h1>
+        <p style={{ color: "#57534C", margin: "0 0 16px" }}>{shopName}</p>
+        {erro && (
+          <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>
+            {erro}
+          </p>
+        )}
+        {minhas.length === 0 && <p style={{ color: "#57534C" }}>Nenhum pedido neste telefone.</p>}
+        {minhas.map((s) => (
+          <div key={s.id} style={{ marginBottom: 14, paddingBottom: 12, borderBottom: "1px solid #D4CEC2" }}>
+            <p style={{ margin: 0, fontWeight: 600 }} class="font-mono">{s.identifier}</p>
+            <p style={{ margin: "4px 0 0", color: "#4A4640", fontSize: 14 }}>
+              {s.tipo_servico_nome} · {s.status}
+            </p>
+            <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 13 }}>{s.endereco}</p>
+            {!["concluida", "cancelada", "recusada"].includes(s.status) && (
+              <button
+                class="btn-secondary"
+                style={{ height: 40, marginTop: 10 }}
+                disabled={enviando}
+                onClick={() => cancelarPedido(s.identifier)}
+              >
+                Cancelar pedido
+              </button>
+            )}
+          </div>
+        ))}
+        <button class="btn-secondary" style={{ marginTop: 16 }} onClick={() => setPasso(1)}>
+          Voltar ao pedido
+        </button>
       </div>
     );
   }
@@ -76,18 +177,32 @@ export function Solicitar() {
       <header style={{ padding: "12px 0" }}>
         <p style={{ margin: 0, fontWeight: 700, fontSize: 24, color: "#12663D" }}>facin</p>
         <h1 style={{ fontSize: 24, margin: "12px 0 4px" }}>Pedir serviço</h1>
-        <p style={{ margin: 0, color: "#57534C", fontSize: 14 }}>Passo {passo} de 3</p>
+        <p style={{ margin: 0, color: "#57534C", fontSize: 14 }}>
+          {shopName} · Passo {passo} de 3
+        </p>
       </header>
 
       {erro && (
-        <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>
-          {erro}
-        </p>
+        <div style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12, marginBottom: 12 }}>
+          <p style={{ margin: 0 }}>{erro}</p>
+          {carregando === false && tipos.length === 0 && (
+            <button class="btn-secondary" style={{ height: 40, marginTop: 10 }} onClick={carregarCatalogo}>
+              Tentar de novo
+            </button>
+          )}
+        </div>
       )}
 
-      {passo === 1 && (
+      {carregando && tipos.length === 0 && !erro && (
+        <p style={{ color: "#57534C" }}>Carregando serviços...</p>
+      )}
+
+      {passo === 1 && !carregando && (
         <div>
           <h2 style={{ fontSize: 19, margin: "16px 0 12px" }}>O que você precisa</h2>
+          {tipos.length === 0 && !erro && (
+            <p style={{ color: "#57534C" }}>Nenhum serviço disponível nesta empresa.</p>
+          )}
           {tipos.map((t) => (
             <button
               key={t.id}
@@ -116,6 +231,21 @@ export function Solicitar() {
           >
             Continuar
           </button>
+          <div style={{ marginTop: 24, paddingTop: 16, borderTop: "1px solid #D4CEC2" }}>
+            <p style={{ margin: "0 0 8px", color: "#57534C", fontSize: 14 }}>Já pediu serviço?</p>
+            <label class="label" for="consultaTel">Telefone com DDD</label>
+            <input
+              id="consultaTel"
+              class="field"
+              value={consultaTel}
+              onInput={(e) => setConsultaTel(formatPhoneBR((e.target as HTMLInputElement).value))}
+              placeholder="(81) 99999-0000"
+              inputMode="tel"
+            />
+            <button class="btn-secondary" style={{ marginTop: 12 }} disabled={enviando} onClick={carregarMinhas}>
+              Ver meus pedidos
+            </button>
+          </div>
         </div>
       )}
 
