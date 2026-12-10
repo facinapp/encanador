@@ -110,9 +110,15 @@ test("auth conta: token do tenant A não acessa dados do tenant B", async () => 
   });
   assert.equal(createdB.res.status, 201, JSON.stringify(createdB.body));
 
-  const listaA = await req("/api/owner/solicitacoes", undefined, {
+  // Header de outro tenant com token A → 401 (isolamento estrito).
+  const cross = await req("/api/owner/solicitacoes", undefined, {
     authorization: `Bearer ${a.body.token}`,
     "x-facin-tenant": b.body.tenant,
+  });
+  assert.equal(cross.res.status, 401);
+
+  const listaA = await req("/api/owner/solicitacoes", undefined, {
+    authorization: `Bearer ${a.body.token}`,
   });
   assert.equal(listaA.res.status, 200, JSON.stringify(listaA.body));
   assert.equal(listaA.body.solicitacoes.length, 0);
