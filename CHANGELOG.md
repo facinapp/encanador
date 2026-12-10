@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `requireOwnerStrict` aceita Access JWT ou token da conta/PIN; com Access
+  configurado, sem credencial válida é 401 (o login do produto sustenta o
+  painel sozinho). `getSettings` usa `tenants.nome` quando o nome nas
+  configurações está vazio.
 - Cadastro e login criam `owner_auth` com `jwt_secret` persistido; o token da
   conta passa a validar nas rotas do dono sem segredo derivado do e-mail.
 - Telas do painel e da página pública mostram erro em português com "Tentar de
