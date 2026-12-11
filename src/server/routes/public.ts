@@ -16,6 +16,8 @@ import {
 } from "../lib/solicitacoes.ts";
 import { digitsOnly, isValidPhoneBR } from "../../shared/format.ts";
 import { ensureSeeded } from "../seed.ts";
+import { getPlano } from "../lib/plano.ts";
+import { PLANO_CONFIG } from "../lib/plano-config.ts";
 
 export const publicRoutes = new Hono();
 
@@ -41,6 +43,8 @@ publicRoutes.get("/api/public/loja", async (c) => {
     endereco: settings.endereco,
     horarios: settings.horarios,
     taxa_visita: settings.taxa_visita,
+    marca_facin: (await getPlano(tenant)).plano === "gratis",
+    marca_atribuicao: PLANO_CONFIG.marcaAtribuicao,
     pix: {
       configurado: Boolean(c.env?.FACIN_PIX_CHAVE && c.env?.FACIN_PIX_NOME && c.env?.FACIN_PIX_CIDADE),
     },

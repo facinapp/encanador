@@ -13,6 +13,7 @@ const MODULOS: Array<{ id: Tela; nome: string; descricao: string }> = [
   { id: "caixa", nome: "Caixa", descricao: "Entradas do dia" },
   { id: "mensagens", nome: "Mensagens", descricao: "Avisos manuais no WhatsApp" },
   { id: "ajustes", nome: "Ajustes", descricao: "Empresa, expediente e sinal" },
+  { id: "plano", nome: "Plano e uso", descricao: "Orçamentos do mês e o que o plano pago libera" },
 ];
 
 export function MaisView({ onNavigate }: { onNavigate: (tela: Tela) => void }) {

@@ -11,6 +11,7 @@ export type Tela =
   | "caixa"
   | "mensagens"
   | "ajustes"
+  | "plano"
   | "mais";
 
 export const NAV_PRINCIPAL: Array<{ id: Tela; label: string }> = [
@@ -31,5 +32,6 @@ export const TITULOS: Record<Tela, string> = {
   caixa: "Caixa",
   mensagens: "Mensagens",
   ajustes: "Ajustes",
+  plano: "Plano e uso",
   mais: "Mais",
 };

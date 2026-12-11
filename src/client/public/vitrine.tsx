@@ -2,6 +2,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { api, type TipoServico } from "../api";
 import { formatBRL } from "../../shared/format";
+import { MarcaRodape, MarcaTopo } from "./marca";
 
 function slugFromPath(): string {
   const parts = window.location.pathname.split("/").filter(Boolean);
@@ -15,14 +16,16 @@ export function Vitrine() {
   const [taxa, setTaxa] = useState(80);
   const [erro, setErro] = useState("");
   const [carregando, setCarregando] = useState(true);
+  const [marca, setMarca] = useState<{ visivel: boolean; texto?: string }>({ visivel: false });
 
   async function carregar() {
     setErro("");
     setCarregando(true);
     const q = `?tenant=${encodeURIComponent(slug)}`;
     try {
-      const loja = await api<{ nome: string; taxa_visita?: number; tenant?: string }>("GET", `/api/public/loja${q}`);
+      const loja = await api<{ nome: string; taxa_visita?: number; tenant?: string; marca_facin?: boolean; marca_atribuicao?: string }>("GET", `/api/public/loja${q}`);
       setNome(loja.nome || slug);
+      setMarca({ visivel: loja.marca_facin !== false, texto: loja.marca_atribuicao });
       if (typeof loja.taxa_visita === "number") setTaxa(loja.taxa_visita);
       const t = await api<{ tipos: TipoServico[] }>("GET", `/api/public/tipos-servico${q}`);
       setTipos(t.tipos);
@@ -37,7 +40,7 @@ export function Vitrine() {
 
   return (
     <div style={{ maxWidth: 480, margin: "0 auto", padding: 20, minHeight: "100dvh" }}>
-      <p style={{ margin: 0, fontWeight: 700, fontSize: 28, color: "#12663D" }}>facin</p>
+      <MarcaTopo visivel={marca.visivel} size={28} />
       <h1 style={{ fontSize: 32, margin: "12px 0 8px", letterSpacing: "-0.02em" }}>
         {nome || (carregando ? "Carregando..." : slug)}
       </h1>
@@ -82,6 +85,7 @@ export function Vitrine() {
 
       <footer style={{ marginTop: 32, paddingTop: 16, borderTop: "1px solid #D4CEC2", color: "#57534C", fontSize: 14 }}>
         <a href="/privacidade" style={{ color: "#12663D" }}>Política de Privacidade</a>
+        <MarcaRodape visivel={marca.visivel} texto={marca.texto} />
       </footer>
     </div>
   );

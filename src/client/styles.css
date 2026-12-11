@@ -575,3 +575,38 @@ body {
 @media (max-width: 480px) {
   .panel-shell, .landing, .login-shell { max-width: 100%; }
 }
+
+/* Plano e uso */
+.plano-fase { margin: 0 0 8px; font-weight: 700; font-size: 15px; }
+.plano-fase-ok { color: var(--color-success-text); }
+.plano-fase-aviso { color: var(--color-warn-text); }
+.plano-fase-erro { color: var(--color-error-text); }
+.plano-uso-num { margin: 0; font-size: 32px; font-weight: 700; color: var(--color-text-primary); }
+.plano-uso-num span { font-size: 18px; font-weight: 500; color: var(--color-text-secondary); }
+.plano-uso-rotulo { font-size: 14px !important; }
+.plano-barra { height: 10px; border-radius: 999px; background: var(--color-subtle); overflow: hidden; margin: 12px 0; }
+.plano-barra-cheia { height: 100%; border-radius: 999px; background: var(--color-brand); }
+.plano-barra-aviso { background: var(--color-warn-border); }
+.plano-barra-erro { background: var(--color-error-border); }
+.plano-corpo { margin: 0 0 8px; color: var(--color-text-primary); }
+.plano-nota { margin: 8px 0 0; font-size: 13px; color: var(--color-text-muted); }
+.plano-secao { margin: 0 0 8px; font-weight: 700; }
+.plano-lista { margin: 0 0 12px; padding-left: 20px; color: var(--color-text-secondary); line-height: 1.6; }
+.plano-aviso {
+  display: block;
+  width: calc(100% - 32px);
+  margin: 12px 16px 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  text-align: left;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  border: 1px solid var(--color-warn-border);
+  background: var(--color-warn-bg);
+  color: var(--color-warn-text);
+}
+.plano-aviso-erro { border-color: var(--color-error-border); background: var(--color-error-bg); color: var(--color-error-text); }
+.plano-aviso-link { text-decoration: underline; font-weight: 600; white-space: nowrap; }
+.marca-facin-rodape { margin: 24px 0 8px; text-align: center; font-size: 13px; color: var(--color-text-muted); }
+.marca-facin-rodape a { color: inherit; }

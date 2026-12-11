@@ -4,6 +4,7 @@ import { api, type TipoServico, type Prestador } from "../api";
 import { formatBRL } from "../../shared/format";
 import { DIAS_CURTOS } from "../components/status";
 import { ErrorRetry, Skeleton, EmptyState } from "../components/ui";
+import { MarcaRodape } from "./marca";
 
 type Horarios = Record<string, { aberto: boolean; inicio: string; fim: string }>;
 
@@ -17,6 +18,7 @@ export function Landing() {
   const [taxa, setTaxa] = useState(80);
   const [erro, setErro] = useState("");
   const [carregando, setCarregando] = useState(true);
+  const [marca, setMarca] = useState<{ visivel: boolean; texto?: string }>({ visivel: false });
 
   async function carregar() {
     setErro("");
@@ -24,9 +26,10 @@ export function Landing() {
     try {
       const loja = await api<{
         nome: string; taxa_visita?: number; endereco?: string;
-        whatsapp?: string; horarios?: Horarios;
+        whatsapp?: string; horarios?: Horarios; marca_facin?: boolean; marca_atribuicao?: string;
       }>("GET", "/api/public/loja");
       setNome(loja.nome || "Encanador");
+      setMarca({ visivel: loja.marca_facin !== false, texto: loja.marca_atribuicao });
       setEndereco((loja.endereco || "").trim());
       setWhatsapp((loja.whatsapp || "").trim());
       setHorarios(loja.horarios || {});
@@ -64,7 +67,7 @@ export function Landing() {
         />
         <div class="landing-hero-shade" />
         <div class="landing-hero-copy">
-          <p class="brand-mark brand-on-dark">facin</p>
+          {marca.visivel && <p class="brand-mark brand-on-dark">facin</p>}
           <h1 class="landing-name">{carregando && !nome ? "…" : (nome || "Encanador")}</h1>
           <p class="landing-tag">
             Peça hidráulica ou elétrica. Descreva o problema, receba o orçamento e agende a visita.
@@ -158,6 +161,7 @@ export function Landing() {
             {" · "}
             <a href="/painel">Painel do dono</a>
           </p>
+          <MarcaRodape visivel={marca.visivel} texto={marca.texto} />
         </footer>
       </div>
     </div>

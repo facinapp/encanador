@@ -163,3 +163,29 @@ export interface FilaItem {
   scheduled_date: string;
   start_time: string;
 }
+
+export type FasePlano = "ilimitado" | "livre" | "aviso" | "carencia" | "bloqueado";
+
+export interface EstadoPlano {
+  plano: "gratis" | "pago";
+  ativado_em: string;
+  valido_ate: string;
+  mes: string;
+  metrica: string;
+  usados: number;
+  teto: number | null;
+  fase: FasePlano;
+  carencia_ate: string;
+  marca_facin: boolean;
+  usuarios_painel: number;
+  recursos_pagos: string[];
+  precos_proposta: {
+    mensal: number;
+    mensalNoAnual: number;
+    equipeMensal: number;
+    equipeTecnicos: number;
+    usuarioExtraMensal: number;
+    mesAvulso: number;
+  };
+  carencia_horas: number;
+}
