@@ -4,16 +4,16 @@
  * Teto e preços são PROPOSTA até a decisão do Tales: o painel mostra os
  * valores como "em estudo" e nenhuma cobrança é feita pelo produto.
  *
- * Métrica (radar de mercado 2026): orçamentos por mês. Para nunca contar
- * na criação, o orçamento conta quando é concluído, isto é, enviado ao
- * cliente. Rascunho não conta; reenviar o mesmo orçamento não conta de novo.
+ * Métrica (radar de mercado 2026): orçamentos criados no mês. Cada
+ * orçamento conta uma vez, na criação; enviar, reenviar ou responder o
+ * mesmo orçamento não conta de novo.
  */
 
 export const PLANO_CONFIG = {
   metrica: {
-    chave: "orcamentos_enviados",
-    nome: "orçamentos enviados",
-    nomeSingular: "orçamento enviado",
+    chave: "orcamentos_criados",
+    nome: "orçamentos criados",
+    nomeSingular: "orçamento criado",
   },
   gratis: {
     tetoMensal: 10,

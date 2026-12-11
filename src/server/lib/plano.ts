@@ -93,10 +93,10 @@ async function marcarTetoAtingido(tenant: string, mes: string, now: Date): Promi
 }
 
 /**
- * Conta a conclusão de um registro da métrica (orçamento enviado).
+ * Conta um registro da métrica (orçamento criado).
  * Idempotente: o mesmo registro nunca conta duas vezes.
  */
-export async function registrarConclusao(
+export async function registrarUso(
   tenant: string,
   registroId: number,
   now: Date = agora(),

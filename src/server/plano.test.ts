@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "./index.ts";
 import { makeTestDb } from "./test-db.ts";
-import { definirRelogio, mesSaoPaulo } from "./lib/plano.ts";
+import { definirRelogio, mesSaoPaulo, registrarUso } from "./lib/plano.ts";
 import { PLANO_CONFIG } from "./lib/plano-config.ts";
 
 const TOKEN_SUPORTE = "suporte-facin-teste-1234567890";
@@ -96,26 +96,42 @@ test("plano: mês calculado no fuso de São Paulo", () => {
   assert.equal(mesSaoPaulo(new Date("2026-04-01T03:30:00Z")), "2026-04");
 });
 
-test("plano: contador sobe só no envio e uma vez por orçamento", async () => {
+test("plano: contador sobe na criação e uma vez por orçamento", async () => {
   fixarRelogio("2026-05-10T15:00:00Z");
   const { req } = setup();
   const c = await conta(req, "a@hidro.com", "Hidro A");
+  assert.equal((await plano(req, c)).usados, 0);
 
   const o = await criarOrcamento(req, c);
   assert.equal(o.res.status, 201);
-  assert.equal((await plano(req, c)).usados, 0, "criar rascunho não conta");
+  assert.equal((await plano(req, c)).usados, 1, "criar o orçamento conta 1");
 
   const id = o.body.orcamento.id as number;
   await enviar(req, c, id);
-  assert.equal((await plano(req, c)).usados, 1);
+  await enviar(req, c, id);
+  const resp = await req(`/api/owner/orcamentos/${id}/responder`, {
+    method: "POST", body: JSON.stringify({ resposta: "aprovado" }),
+  }, c.h);
+  assert.equal(resp.res.status, 200, JSON.stringify(resp.body));
+  assert.equal((await plano(req, c)).usados, 1, "enviar, reenviar e responder o mesmo orçamento não conta de novo");
 
-  await enviar(req, c, id);
-  await enviar(req, c, id);
+  const o2 = await criarOrcamento(req, c);
+  assert.equal(o2.res.status, 201);
   const p = await plano(req, c);
-  assert.equal(p.usados, 1, "reenviar o mesmo orçamento não conta de novo");
+  assert.equal(p.usados, 2, "segundo orçamento conta 2");
   assert.equal(p.teto, TETO);
   assert.equal(p.fase, "livre");
   assert.equal(p.plano, "gratis");
+});
+
+test("plano: registrar o mesmo orçamento de novo não conta", async () => {
+  fixarRelogio("2026-05-10T15:00:00Z");
+  const { req } = setup();
+  const c = await conta(req, "a2@hidro.com", "Hidro A2");
+  const o = await criarOrcamento(req, c);
+  const id = o.body.orcamento.id as number;
+  assert.deepEqual(await registrarUso(c.tenant, id), { contou: false });
+  assert.equal((await plano(req, c)).usados, 1);
 });
 
 test("plano: virada do mês zera a contagem", async () => {
@@ -132,6 +148,8 @@ test("plano: virada do mês zera a contagem", async () => {
   assert.equal(p.mes, "2026-04");
   assert.equal(p.usados, 0);
   assert.equal(p.fase, "livre");
+  assert.equal((await criarOrcamento(req, c)).res.status, 201);
+  assert.equal((await plano(req, c)).usados, 1, "orçamento do mês novo conta no mês novo");
 });
 
 test("plano: atingir o teto abre carência sem bloquear; aviso aos 80%", async () => {
@@ -255,6 +273,8 @@ test("plano: tenant A não vê nem afeta o uso do tenant B", async () => {
   assert.equal(pb.fase, "livre");
   const ob = await criarOrcamento(req, b);
   assert.equal(ob.res.status, 201);
+  assert.equal((await plano(req, b)).usados, 1);
+  assert.equal((await plano(req, a)).usados, TETO, "orçamento de B não conta para A");
 
   const espiar = await req("/api/owner/plano", undefined, { authorization: b.h.authorization, "x-facin-tenant": a.tenant });
   assert.equal(espiar.res.status, 401, "token de B não lê o uso de A");

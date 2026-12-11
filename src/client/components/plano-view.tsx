@@ -1,4 +1,4 @@
-/** Plano e uso: orçamentos enviados no mês, teto do grátis e o que o pago libera. */
+/** Plano e uso: orçamentos criados no mês, teto do grátis e o que o pago libera. */
 import { useEffect, useState } from "preact/hooks";
 import { api, type EstadoPlano } from "../api";
 import { formatBRL } from "../../shared/format";
@@ -33,7 +33,7 @@ export function textoFase(e: EstadoPlano): { titulo: string; corpo: string; tom:
     case "livre":
       return {
         titulo: "Plano grátis",
-        corpo: `Você ainda pode enviar ${Math.max(0, (e.teto ?? 0) - e.usados)} orçamentos neste mês.`,
+        corpo: `Você ainda pode criar ${Math.max(0, (e.teto ?? 0) - e.usados)} orçamentos neste mês.`,
         tom: "ok",
       };
     case "aviso":
@@ -81,7 +81,7 @@ export function PlanoView() {
 
   return (
     <div>
-      <ScreenTitle title="Plano e uso" subtitle={`Orçamentos enviados em ${nomeMes(estado.mes)}`} />
+      <ScreenTitle title="Plano e uso" subtitle={`Orçamentos criados em ${nomeMes(estado.mes)}`} />
 
       <Card>
         <p class={`plano-fase plano-fase-${fase.tom}`}>{fase.titulo}</p>
@@ -97,13 +97,13 @@ export function PlanoView() {
             aria-valuemin={0}
             aria-valuemax={estado.teto}
             aria-valuenow={estado.usados}
-            aria-label="Orçamentos enviados no mês"
+            aria-label="Orçamentos criados no mês"
           >
             <div class={`plano-barra-cheia plano-barra-${fase.tom}`} style={{ width: `${pct}%` }} />
           </div>
         )}
         <p class="plano-corpo">{fase.corpo}</p>
-        <p class="plano-nota">Só conta o orçamento enviado ao cliente. Rascunho não conta, e reenviar o mesmo orçamento não conta de novo. A contagem zera todo dia 1.</p>
+        <p class="plano-nota">Cada orçamento conta uma vez, quando é criado. Enviar ou reenviar o mesmo orçamento não conta de novo. A contagem zera todo dia 1.</p>
       </Card>
 
       {estado.plano === "gratis" ? (
