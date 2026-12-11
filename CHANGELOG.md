@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Onda PLG: plano por empresa (`gratis` | `pago`, ativação manual pela equipe
+  facin.app em `POST /api/suporte/plano` com o secret `FACIN_SUPORTE_TOKEN`),
+  contador mensal de orçamentos enviados (mês em America/Sao_Paulo, conta no
+  envio e uma vez por orçamento), soft-paywall com aviso aos 80%, carência de
+  72h e bloqueio só de orçamento novo. Tela **Plano e uso** no painel com
+  valores em estudo, sem cobrança. Marca "Orçamento pedido pelo facin.app" na
+  página pública do grátis, removida no pago. Migração D1
+  `migrations/0001_plg_plano_uso.sql`; teto e preços em
+  `src/server/lib/plano-config.ts`.
+- Testes de agenda escolhem o próximo dia útil sem sábado (falhavam às sextas).
+
 - Painel Onda 3: front decomposto em uma tela por módulo (`Hoje`,
   `Solicitações`, `Orçamentos`, `Visitas`, `Tipos de serviço`, `Prestadores`,
   `Clientes`, `Caixa`, `Mensagens`, `Ajustes`), com menu **Mais**, primitivas
