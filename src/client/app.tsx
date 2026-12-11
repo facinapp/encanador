@@ -13,6 +13,7 @@ import { PrestadoresView } from "./components/prestadores-view";
 import { ClientesView } from "./components/clientes-view";
 import { CaixaView } from "./components/caixa-view";
 import { MaisView } from "./components/mais-view";
+import { PlanoAviso, PlanoView } from "./components/plano-view";
 import { ErrorRetry, Skeleton } from "./components/ui";
 import { NAV_PRINCIPAL, type Tela } from "./components/nav";
 
@@ -85,6 +86,8 @@ export function App() {
         </button>
       </header>
 
+      {tela !== "plano" && <PlanoAviso key={tela} onAbrir={() => setTela("plano")} />}
+
       <main class="panel-main" key={tela}>
         {tela === "hoje" && <HojeView />}
         {tela === "solicitacoes" && <SolicitacoesView />}
@@ -96,6 +99,7 @@ export function App() {
         {tela === "caixa" && <CaixaView />}
         {tela === "mensagens" && <MessagesView />}
         {tela === "ajustes" && <SettingsView />}
+        {tela === "plano" && <PlanoView />}
         {tela === "mais" && <MaisView onNavigate={setTela} />}
       </main>
 

@@ -2,6 +2,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { api, tenantFromLocation, type TipoServico, type Solicitacao } from "../api";
 import { formatPhoneBR, isValidPhoneBR, digitsOnly } from "../../shared/format";
+import { MarcaRodape, MarcaTopo } from "./marca";
 
 type Passo = 1 | 2 | 3 | "ok" | "minhas";
 
@@ -22,6 +23,7 @@ export function Solicitar() {
   const [shopName, setShopName] = useState("Encanador Piloto");
   const [minhas, setMinhas] = useState<Solicitacao[]>([]);
   const [consultaTel, setConsultaTel] = useState("");
+  const [marca, setMarca] = useState<{ visivel: boolean; texto?: string }>({ visivel: false });
 
   async function carregarCatalogo() {
     setErro("");
@@ -29,8 +31,9 @@ export function Solicitar() {
     try {
       const d = await api<{ tipos: TipoServico[] }>("GET", "/api/public/tipos-servico");
       setTipos(d.tipos);
-      const loja = await api<{ nome: string }>("GET", "/api/public/loja");
+      const loja = await api<{ nome: string; marca_facin?: boolean; marca_atribuicao?: string }>("GET", "/api/public/loja");
       setShopName(loja.nome || "Encanador Piloto");
+      setMarca({ visivel: loja.marca_facin !== false, texto: loja.marca_atribuicao });
     } catch (e) {
       setErro((e as Error).message || "Não foi possível carregar os serviços.");
     } finally {
@@ -107,7 +110,7 @@ export function Solicitar() {
   if (passo === "ok") {
     return (
       <div style={{ maxWidth: 480, margin: "0 auto", padding: 20, minHeight: "100dvh" }}>
-        <p style={{ margin: 0, fontWeight: 700, fontSize: 24, color: "#12663D" }}>facin</p>
+        <MarcaTopo visivel={marca.visivel} />
         <h1 style={{ fontSize: 24, margin: "16px 0 8px" }}>Pedido recebido</h1>
         <p style={{ color: "#4A4640" }}>
           Sua solicitação <span class="font-mono" style={{ fontWeight: 600 }}>{identifier}</span> entrou na fila da {shopName}.
@@ -130,6 +133,7 @@ export function Solicitar() {
         >
           Voltar
         </a>
+        <MarcaRodape visivel={marca.visivel} texto={marca.texto} />
       </div>
     );
   }
@@ -137,7 +141,7 @@ export function Solicitar() {
   if (passo === "minhas") {
     return (
       <div style={{ maxWidth: 480, margin: "0 auto", padding: 20, minHeight: "100dvh" }}>
-        <p style={{ margin: 0, fontWeight: 700, fontSize: 24, color: "#12663D" }}>facin</p>
+        <MarcaTopo visivel={marca.visivel} />
         <h1 style={{ fontSize: 24, margin: "16px 0 8px" }}>Meus pedidos</h1>
         <p style={{ color: "#57534C", margin: "0 0 16px" }}>{shopName}</p>
         {erro && (
@@ -175,7 +179,7 @@ export function Solicitar() {
   return (
     <div style={{ maxWidth: 480, margin: "0 auto", padding: 20, minHeight: "100dvh" }}>
       <header style={{ padding: "12px 0" }}>
-        <p style={{ margin: 0, fontWeight: 700, fontSize: 24, color: "#12663D" }}>facin</p>
+        <MarcaTopo visivel={marca.visivel} />
         <h1 style={{ fontSize: 24, margin: "12px 0 4px" }}>Pedir serviço</h1>
         <p style={{ margin: 0, color: "#57534C", fontSize: 14 }}>
           {shopName} · Passo {passo} de 3
