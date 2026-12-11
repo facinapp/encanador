@@ -185,6 +185,7 @@ authRoutes.post("/api/auth/slug", async (c) => {
     "tipos_servico", "prestadores", "clientes", "solicitacoes", "orcamentos",
     "orcamento_itens", "visitas", "lembretes_fila", "mensagens_agendadas",
     "mensagem_envios", "configuracoes", "owner_auth",
+    "tenant_plano", "uso_mensal", "uso_eventos",
   ]) {
     await run(`UPDATE ${table} SET tenant_id = ? WHERE tenant_id = ?`, [slug, tenant]).catch(() => null);
   }

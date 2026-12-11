@@ -23,8 +23,14 @@ import { agendarVisita, listVisitasForDate, getVisita, cancelarVisita } from "..
 import { carregarVisitaFila, gerarFilaParaVisita, cancelarFilaPendente, enfileirarOrcamento } from "../lib/lembretes.ts";
 import { waMeLink } from "../../shared/mensagens.ts";
 import { ensureSeeded } from "../seed.ts";
+import { estadoPlano, podeCriarNovo, mensagemBloqueio } from "../lib/plano.ts";
 
 export const ownerRoutes = new Hono();
+
+ownerRoutes.get("/api/owner/plano", async (c) => {
+  if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
+  return c.json(await estadoPlano(tenantId(c)));
+});
 
 function todayISO(): string {
   return new Date().toISOString().slice(0, 10);
@@ -214,6 +220,10 @@ ownerRoutes.post("/api/owner/orcamentos", async (c) => {
     itens?: Array<{ descricao?: string; quantidade?: number; valor_unitario?: number; tipo?: string }>;
   } | null;
   if (!body) return c.json({ error: "Dados inválidos." }, 400);
+  const permissao = await podeCriarNovo(tenant);
+  if (!permissao.ok) {
+    return c.json({ error: mensagemBloqueio(), plano: permissao.estado }, 402);
+  }
   const itens = (body.itens ?? []).map((i) => ({
     descricao: String(i.descricao ?? ""),
     quantidade: Number(i.quantidade ?? 0),

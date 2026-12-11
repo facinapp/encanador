@@ -10,6 +10,7 @@ import { getSettings } from "./settings.ts";
 import { calcularSinal } from "./retencao.ts";
 import { buildPixPayload } from "./pix.ts";
 import { canTransition, getSolicitacao, setStatus } from "./solicitacoes.ts";
+import { registrarConclusao } from "./plano.ts";
 
 export interface OrcamentoItemInput {
   descricao: string;
@@ -150,6 +151,7 @@ export async function enviarOrcamento(tenant: string, orcamentoId: number): Prom
   if (solicitacao.status === "solicitada") {
     await setStatus(tenant, solicitacao.id, "orcamento_enviado");
   }
+  await registrarConclusao(tenant, orcamentoId);
   return { ok: true };
 }
 
