@@ -110,9 +110,14 @@ test("marca facin.app nas páginas públicas depende do plano", () => {
   }
 });
 
-test("Plano e uso não promete cobrança ativa", () => {
+test("Plano e uso não promete cobrança fora da assinatura do thelinkpays", () => {
   const src = readFileSync(join(COMPONENTS, "plano-view.tsx"), "utf8");
   assert.ok(src.includes("Valores em estudo"));
   assert.ok(src.includes("Nada é cobrado por aqui"));
-  assert.ok(!/assine|assinar|checkout|cart[aã]o de cr[eé]dito/i.test(src));
+  // A única cobrança é a assinatura no thelinkpays (componente próprio);
+  // com ela ligada, os valores em estudo saem da tela.
+  assert.ok(src.includes("<AssinarThelinkpays"));
+  assert.ok(src.includes("{!tlp?.ligado && (<>"));
+  const resto = src.replace(/AssinarThelinkpays|assinar-thelinkpays/g, "");
+  assert.ok(!/assine|assinar|checkout|cart[aã]o de cr[eé]dito/i.test(resto));
 });

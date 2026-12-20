@@ -3,6 +3,7 @@ import { useEffect, useState } from "preact/hooks";
 import { api, type EstadoPlano } from "../api";
 import { formatBRL } from "../../shared/format";
 import { Card, ErrorRetry, ScreenTitle, Skeleton } from "./ui";
+import { AssinarThelinkpays, useThelinkpays } from "./assinar-thelinkpays";
 
 const MESES = [
   "janeiro", "fevereiro", "março", "abril", "maio", "junho",
@@ -58,6 +59,7 @@ export function textoFase(e: EstadoPlano): { titulo: string; corpo: string; tom:
 }
 
 export function PlanoView() {
+  const tlp = useThelinkpays();
   const [estado, setEstado] = useState<EstadoPlano | null>(null);
   const [erro, setErro] = useState("");
 
@@ -112,6 +114,8 @@ export function PlanoView() {
           <ul class="plano-lista">
             {estado.recursos_pagos.map((r) => <li key={r}>{r}</li>)}
           </ul>
+<AssinarThelinkpays estado={tlp} />
+          {!tlp?.ligado && (<>
           <p class="plano-secao">Valores em estudo</p>
           <ul class="plano-lista">
             <li>Mensal: {formatBRL(p.mensal)} por mês</li>
@@ -123,6 +127,7 @@ export function PlanoView() {
           <p class="plano-nota">
             Nada é cobrado por aqui. A ativação do plano pago é feita pela equipe do facin.app, combinada com você pelo WhatsApp.
           </p>
+          </>)}
         </Card>
       ) : (
         <Card>
