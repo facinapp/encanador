@@ -8,7 +8,7 @@
 import { get, query, run } from "../db.ts";
 import { getSettings } from "./settings.ts";
 import { calcularSinal } from "./retencao.ts";
-import { buildPixPayload } from "./pix.ts";
+import { buildPixPayload } from "../core/pix.ts";
 import { canTransition, getSolicitacao, setStatus } from "./solicitacoes.ts";
 import { registrarUso } from "./plano.ts";
 
