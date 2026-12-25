@@ -1,4 +1,4 @@
-/** Ajustes: taxa de visita, validade do orçamento, expediente, sinal. */
+/** Ajustes: taxa de visita, validade do orçamento, expediente, sinal e Pix. */
 import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
 import { ErrorRetry, Skeleton, ScreenTitle, OkBanner } from "./ui";
@@ -14,6 +14,9 @@ interface Settings {
   retorno_dias: number;
   sinal_tipo: string;
   sinal_valor: number;
+  pix_chave: string;
+  pix_nome: string;
+  pix_cidade: string;
   lembrete_janelas: number[];
   horarios: Record<string, { aberto: boolean; inicio: string; fim: string }>;
   dias_semana: string[];
@@ -130,6 +133,27 @@ export function SettingsView() {
           />
         </>
       )}
+
+      <h2 class="section-h">Pix da empresa</h2>
+      <p class="muted-sm" style={{ margin: "0 0 8px" }}>O sinal cai nesta chave. Sem chave, o sinal não gera Pix.</p>
+      <label class="label" for="pix_chave">Chave Pix (CPF/CNPJ só números, celular com +55, e-mail ou chave aleatória)</label>
+      <input
+        id="pix_chave" class="field" autoComplete="off" maxLength={77}
+        value={s.pix_chave ?? ""}
+        onInput={(e) => setS({ ...s, pix_chave: (e.target as HTMLInputElement).value })}
+      />
+      <label class="label" for="pix_nome" style={{ marginTop: 16 }}>Nome de quem recebe</label>
+      <input
+        id="pix_nome" class="field" maxLength={25}
+        value={s.pix_nome ?? ""}
+        onInput={(e) => setS({ ...s, pix_nome: (e.target as HTMLInputElement).value })}
+      />
+      <label class="label" for="pix_cidade" style={{ marginTop: 16 }}>Cidade</label>
+      <input
+        id="pix_cidade" class="field" maxLength={15}
+        value={s.pix_cidade ?? ""}
+        onInput={(e) => setS({ ...s, pix_cidade: (e.target as HTMLInputElement).value })}
+      />
 
       <label class="label" for="retorno" style={{ marginTop: 16 }}>Dias para "Hora de voltar"</label>
       <input

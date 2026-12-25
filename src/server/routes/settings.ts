@@ -1,13 +1,13 @@
 /**
  * Configurações da empresa — horários, taxa de visita, validade do
- * orçamento, lembretes, sinal e retorno. Só o dono.
+ * orçamento, lembretes, sinal, Pix e retorno. Só o dono.
  */
 import { Hono } from "hono";
 import { tenantId } from "../lib/tenancy.ts";
 import { requireOwner } from "../lib/auth.ts";
 import {
   getSettings, saveSettings, defaultSettings, parseHorarios,
-  parseLembreteJanelas, parseSinalTipo, DIAS_SEMANA,
+  parseLembreteJanelas, parseSinalTipo, DIAS_SEMANA, chavePixValida,
 } from "../lib/settings.ts";
 
 export const settingsRoutes = new Hono();
@@ -62,6 +62,16 @@ settingsRoutes.put("/api/settings", async (c) => {
   if (typeof body.validade_orcamento_dias === "number" && body.validade_orcamento_dias >= 1 && body.validade_orcamento_dias <= 90) {
     next.validade_orcamento_dias = Math.floor(body.validade_orcamento_dias);
   }
+  // Pix da própria empresa: CPF/CNPJ, celular +55, e-mail ou chave aleatória.
+  if (body.pix_chave !== undefined) {
+    const chave = String(body.pix_chave ?? "").trim();
+    if (!chavePixValida(chave)) {
+      return c.json({ error: "Chave Pix inválida. Use CPF ou CNPJ (só números), celular com +55, e-mail ou a chave aleatória." }, 400);
+    }
+    next.pix_chave = chave;
+  }
+  if (typeof body.pix_nome === "string") next.pix_nome = body.pix_nome.trim().slice(0, 25);
+  if (typeof body.pix_cidade === "string") next.pix_cidade = body.pix_cidade.trim().slice(0, 15);
   await saveSettings(tenant, next);
   return c.json({ ok: true, settings: next });
 });

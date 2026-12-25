@@ -46,7 +46,7 @@ export async function listarRetorno(tenant: string, retornoDias: number, hojeISO
     `SELECT s.cliente_id, c.name as cliente_name, c.phone as cliente_phone,
             MAX(substr(s.status_em, 1, 10)) as ultima_visita
      FROM solicitacoes s
-     JOIN clientes c ON c.id = s.cliente_id
+     JOIN clientes c ON c.id = s.cliente_id AND c.tenant_id = s.tenant_id
      WHERE s.tenant_id = ? AND s.status = 'concluida'
        AND COALESCE(c.nao_receber_whatsapp, 0) = 0
      GROUP BY s.cliente_id`,
@@ -83,8 +83,8 @@ export async function listarRetorno(tenant: string, retornoDias: number, hojeISO
     `SELECT s.cliente_id, c.name as cliente_name, c.phone as cliente_phone,
             substr(o.enviado_em, 1, 10) as enviado_em
      FROM orcamentos o
-     JOIN solicitacoes s ON s.id = o.solicitacao_id
-     JOIN clientes c ON c.id = s.cliente_id
+     JOIN solicitacoes s ON s.id = o.solicitacao_id AND s.tenant_id = o.tenant_id
+     JOIN clientes c ON c.id = s.cliente_id AND c.tenant_id = s.tenant_id
      WHERE o.tenant_id = ? AND o.status = 'enviado' AND s.status = 'orcamento_enviado'
        AND COALESCE(c.nao_receber_whatsapp, 0) = 0
        AND o.enviado_em != ''`,

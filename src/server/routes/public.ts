@@ -5,14 +5,20 @@
  * a solicitação em si. O tenant vem de `?tenant=` (vitrine) ou do host.
  * Nada aqui toca dado do dono. Catálogo e confirmação sempre filtram
  * por tenant_id: nenhum item de outro tenant vaza.
+ *
+ * O encanador vai à casa do cliente: nenhuma rota pública devolve
+ * endereço, descrição do problema, valores, Pix, nome ou telefone de
+ * cliente. Quem sabe o telefone (e o número SOL-N) vê só número, tipo de
+ * serviço, status e data, o bastante para acompanhar ou cancelar.
  */
 import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
-import { getSettings } from "../lib/settings.ts";
+import { getSettings, nomeDaLoja, pixDaLoja, whatsappDaLoja } from "../lib/settings.ts";
 import { createSolicitacao } from "../lib/create-solicitacao.ts";
 import {
-  getSolicitacaoByIdentifier, listSolicitacoesForCliente, canTransition, setStatus,
+  getSolicitacaoByIdentifier, listSolicitacoesForCliente, canTransition, setStatus, statusLabel,
+  type SolicitacaoRow,
 } from "../lib/solicitacoes.ts";
 import { digitsOnly, isValidPhoneBR } from "../../shared/format.ts";
 import { ensureSeeded } from "../seed.ts";
@@ -22,31 +28,40 @@ import { PLANO_CONFIG } from "../lib/plano-config.ts";
 export const publicRoutes = new Hono();
 
 async function nomePublico(tenant: string, c: { env?: Record<string, unknown> }): Promise<string> {
-  const settings = await getSettings(tenant);
-  if (settings.nome) return settings.nome;
-  const row = await get<{ nome: string }>(
-    "SELECT nome FROM tenants WHERE tenant_id = ?", [tenant],
-  ).catch(() => null);
-  if (row?.nome) return row.nome;
-  return (c.env?.FACIN_SHOP_NAME as string) || "Encanador Piloto";
+  return nomeDaLoja(tenant, await getSettings(tenant), c.env);
+}
+
+/**
+ * O que uma rota pública mostra de uma solicitação. Sem endereço, sem
+ * descrição, sem valores, sem nome ou telefone do cliente.
+ */
+function solicitacaoPublica(s: SolicitacaoRow & { created_at?: string }) {
+  return {
+    id: s.id,
+    identifier: s.identifier,
+    status: s.status,
+    status_label: statusLabel(s.status),
+    tipo_servico_nome: s.tipo_servico_nome ?? "",
+    created_at: s.created_at ?? "",
+  };
 }
 
 publicRoutes.get("/api/public/loja", async (c) => {
   await ensureSeeded();
   const tenant = tenantId(c);
   const settings = await getSettings(tenant);
-  const nome = await nomePublico(tenant, c);
+  const nome = nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined);
   return c.json({
     tenant,
     nome,
-    whatsapp: settings.whatsapp,
+    whatsapp: whatsappDaLoja(settings, tenant, c.env as Record<string, unknown> | undefined),
     endereco: settings.endereco,
     horarios: settings.horarios,
     taxa_visita: settings.taxa_visita,
     marca_facin: (await getPlano(tenant)).plano === "gratis",
     marca_atribuicao: PLANO_CONFIG.marcaAtribuicao,
     pix: {
-      configurado: Boolean(c.env?.FACIN_PIX_CHAVE && c.env?.FACIN_PIX_NOME && c.env?.FACIN_PIX_CIDADE),
+      configurado: pixDaLoja(settings, tenant, c.env as Record<string, unknown> | undefined, nome) !== null,
     },
   });
 });
@@ -95,7 +110,7 @@ publicRoutes.post("/api/public/solicitacoes", async (c) => {
   return c.json({
     ok: true,
     identifier: result.identifier,
-    solicitacao,
+    solicitacao: solicitacao ? solicitacaoPublica(solicitacao) : null,
   }, 201);
 });
 
@@ -109,7 +124,7 @@ publicRoutes.get("/api/public/minhas-solicitacoes", async (c) => {
   );
   if (!cliente) return c.json({ solicitacoes: [] });
   const rows = await listSolicitacoesForCliente(tenant, cliente.id);
-  return c.json({ solicitacoes: rows });
+  return c.json({ solicitacoes: rows.map(solicitacaoPublica) });
 });
 
 publicRoutes.get("/api/public/solicitacoes/:identifier", async (c) => {
@@ -123,7 +138,7 @@ publicRoutes.get("/api/public/solicitacoes/:identifier", async (c) => {
   if (digitsOnly(solicitacao.cliente_phone) !== telefone) {
     return c.json({ error: "Solicitação não encontrada." }, 404);
   }
-  return c.json({ solicitacao });
+  return c.json({ solicitacao: solicitacaoPublica(solicitacao) });
 });
 
 publicRoutes.post("/api/public/solicitacoes/:identifier/cancelar", async (c) => {
@@ -138,7 +153,7 @@ publicRoutes.post("/api/public/solicitacoes/:identifier/cancelar", async (c) => 
     return c.json({ error: "Solicitação não encontrada." }, 404);
   }
   if (solicitacao.status === "cancelada") {
-    return c.json({ ok: true, solicitacao });
+    return c.json({ ok: true, solicitacao: solicitacaoPublica(solicitacao) });
   }
   if (!canTransition(solicitacao.status, "cancelada")) {
     return c.json({ error: "Esta solicitação não pode mais ser cancelada." }, 400);
@@ -159,7 +174,7 @@ publicRoutes.post("/api/public/solicitacoes/:identifier/cancelar", async (c) => 
     );
   }
   const updated = await getSolicitacaoByIdentifier(tenant, identifier);
-  return c.json({ ok: true, solicitacao: updated });
+  return c.json({ ok: true, solicitacao: updated ? solicitacaoPublica(updated) : null });
 });
 
 publicRoutes.get("/api/public/auth-config", async (c) => {
@@ -183,6 +198,6 @@ publicRoutes.get("/api/public/tenant", async (c) => {
   return c.json({
     tenant,
     nome: settings.nome || row?.nome || "",
-    whatsapp: settings.whatsapp || row?.whatsapp || "",
+    whatsapp: whatsappDaLoja(settings, tenant, c.env as Record<string, unknown> | undefined) || row?.whatsapp || "",
   });
 });

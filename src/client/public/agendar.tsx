@@ -156,7 +156,6 @@ export function Solicitar() {
             <p style={{ margin: "4px 0 0", color: "#4A4640", fontSize: 14 }}>
               {s.tipo_servico_nome} · {s.status}
             </p>
-            <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 13 }}>{s.endereco}</p>
             {!["concluida", "cancelada", "recusada"].includes(s.status) && (
               <button
                 class="btn-secondary"

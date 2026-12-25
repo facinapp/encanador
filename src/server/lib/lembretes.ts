@@ -84,10 +84,10 @@ export async function carregarVisitaFila(tenant: string, visitaId: number): Prom
             COALESCE(c.nao_receber_whatsapp, 0) as nao_receber_whatsapp,
             COALESCE(t.nome, '') as servico_nome, v.endereco
      FROM visitas v
-     JOIN solicitacoes s ON s.id = v.solicitacao_id
-     LEFT JOIN clientes c ON c.id = s.cliente_id
-     LEFT JOIN prestadores p ON p.id = v.prestador_id
-     LEFT JOIN tipos_servico t ON t.id = s.tipo_servico_id
+     JOIN solicitacoes s ON s.id = v.solicitacao_id AND s.tenant_id = v.tenant_id
+     LEFT JOIN clientes c ON c.id = s.cliente_id AND c.tenant_id = s.tenant_id
+     LEFT JOIN prestadores p ON p.id = v.prestador_id AND p.tenant_id = v.tenant_id
+     LEFT JOIN tipos_servico t ON t.id = s.tipo_servico_id AND t.tenant_id = s.tenant_id
      WHERE v.id = ? AND v.tenant_id = ?`,
     [visitaId, tenant],
   );
@@ -191,9 +191,9 @@ export async function listarFila(tenant: string): Promise<FilaItem[]> {
             s.identifier, s.cliente_id, v.scheduled_date, v.start_time,
             c.name as cliente_name, c.phone as cliente_phone
      FROM lembretes_fila f
-     JOIN visitas v ON v.id = f.visita_id
-     JOIN solicitacoes s ON s.id = v.solicitacao_id
-     LEFT JOIN clientes c ON c.id = s.cliente_id
+     JOIN visitas v ON v.id = f.visita_id AND v.tenant_id = f.tenant_id
+     JOIN solicitacoes s ON s.id = v.solicitacao_id AND s.tenant_id = v.tenant_id
+     LEFT JOIN clientes c ON c.id = s.cliente_id AND c.tenant_id = s.tenant_id
      WHERE f.tenant_id = ? AND f.status IN ('pendente', 'enviado')
      ORDER BY f.enviar_apos ASC, f.id ASC`,
     [tenant],

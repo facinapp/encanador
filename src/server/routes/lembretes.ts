@@ -4,7 +4,7 @@
 import { Hono } from "hono";
 import { tenantId } from "../lib/tenancy.ts";
 import { requireOwner } from "../lib/auth.ts";
-import { getSettings } from "../lib/settings.ts";
+import { getSettings, nomeDaLoja } from "../lib/settings.ts";
 import {
   listarFila, gerarFilaParaVisita, carregarVisitaFila, marcarFilaEnviada,
 } from "../lib/lembretes.ts";
@@ -29,7 +29,7 @@ lembretesRoutes.post("/api/lembretes/gerar", async (c) => {
   const visitaId = Number(body?.visita_id ?? 0);
   if (!visitaId) return c.json({ error: "Informe a visita." }, 400);
   const settings = await getSettings(tenant);
-  const shopName = settings.nome || (c.env?.FACIN_SHOP_NAME as string) || "Encanador Piloto";
+  const shopName = nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined);
   const visita = await carregarVisitaFila(tenant, visitaId);
   if (!visita) return c.json({ error: "Visita não encontrada." }, 404);
   const total = await gerarFilaParaVisita(tenant, shopName, visita, settings.lembrete_janelas);

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "./index.ts";
 import { makeTestDb } from "./test-db.ts";
+import { comoDono } from "./test-helpers.ts";
 import { calcularTotalItens, totalComAbatimento } from "./lib/orcamentos.ts";
 
 function isoOf(d: Date): string {
@@ -15,11 +16,11 @@ function nextWorkday(): string {
 }
 
 function setup(envExtra: Record<string, unknown> = {}) {
-  const { db } = makeTestDb();
+  const { db, sqlite } = makeTestDb();
   const app = createApp();
   const env = { DB: db as never, ...envExtra };
   const req = async (path: string, init?: RequestInit, headers?: Record<string, string>) => {
-    const res = await app.request(path, { ...init, headers: { "content-type": "application/json", ...(headers ?? {}) } }, env);
+    const res = await app.request(path, { ...init, headers: { "content-type": "application/json", ...(await comoDono(sqlite, path, headers ?? {})) } }, env);
     const body = await res.json().catch(() => ({}));
     return { res, body: body as Record<string, any> };
   };
@@ -57,7 +58,8 @@ test("API: solicitação pública cria SOL-N com status solicitada", async () =>
   assert.equal(res.status, 201);
   assert.equal(body.identifier, "SOL-1");
   assert.equal(body.solicitacao.status, "solicitada");
-  assert.equal(body.solicitacao.endereco, "Rua das Flores, 100 — Boa Viagem");
+  // Rota pública: o endereço do cliente nunca volta na resposta.
+  assert.equal(body.solicitacao.endereco, undefined);
   const minhas = await req("/api/public/minhas-solicitacoes?telefone=(81) 99999-8888");
   assert.equal(minhas.body.solicitacoes.length, 1);
   assert.equal(minhas.body.solicitacoes[0].identifier, "SOL-1");
@@ -278,25 +280,25 @@ test("API: privacidade e health respondem", async () => {
   assert.equal(priv.res.status, 200);
 });
 
-test("guarda: com AUD placeholder, /api/owner/* segue em modo piloto aberto", async () => {
+test("guarda: variáveis antigas do Access não abrem nada; sem token é 401", async () => {
   const { req } = setup({
     CF_ACCESS_TEAM_DOMAIN: "facin.cloudflareaccess.com",
     CF_ACCESS_AUD: "PREENCHER_APOS_ACCESS",
   });
-  const resumo = await req("/api/owner/resumo");
-  assert.equal(resumo.res.status, 200);
+  const resumo = await req("/api/owner/resumo", undefined, { authorization: "" });
+  assert.equal(resumo.res.status, 401);
   const pub = await req("/api/public/tipos-servico");
   assert.equal(pub.res.status, 200);
 });
 
-test("guarda: com Access configurado, /api/owner/* sem JWT é 401; rotas públicas seguem 200", async () => {
+test("guarda: /api/owner/* sem token é 401; rotas públicas seguem 200", async () => {
   const { req } = setup({
     CF_ACCESS_TEAM_DOMAIN: "facin.cloudflareaccess.com",
     CF_ACCESS_AUD: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
   });
-  const resumo = await req("/api/owner/resumo");
+  const resumo = await req("/api/owner/resumo", undefined, { authorization: "" });
   assert.equal(resumo.res.status, 401);
-  const caixa = await req("/api/owner/caixa");
+  const caixa = await req("/api/owner/caixa", undefined, { authorization: "" });
   assert.equal(caixa.res.status, 401);
   const pub = await req("/api/public/tipos-servico");
   assert.equal(pub.res.status, 200);
@@ -305,8 +307,10 @@ test("guarda: com Access configurado, /api/owner/* sem JWT é 401; rotas públic
   assert.equal(health.res.status, 200);
 });
 
-test("guarda: sem Access configurado, rotas do dono seguem em modo piloto aberto", async () => {
+test("guarda: sem PIN não existe modo aberto; com o token do dono, 200", async () => {
   const { req } = setup();
+  const aberto = await req("/api/owner/resumo", undefined, { authorization: "" });
+  assert.equal(aberto.res.status, 401);
   const resumo = await req("/api/owner/resumo");
   assert.equal(resumo.res.status, 200);
   const clientes = await req("/api/owner/clientes");

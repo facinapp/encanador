@@ -1,6 +1,8 @@
 /**
- * Onda 2: requireOwnerStrict aceita token da conta/PIN mesmo com Access
- * configurado. Access continua válido; sem credencial = 401.
+ * requireOwnerStrict aceita só o token da conta/PIN do próprio tenant. As
+ * variáveis antigas do Cloudflare Access (CF_ACCESS_*) ficam no ambiente
+ * destes testes de propósito: não abrem nada e não atrapalham; sem
+ * credencial = 401.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
