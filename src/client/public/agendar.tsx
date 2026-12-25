@@ -23,6 +23,7 @@ export function Solicitar() {
   const [shopName, setShopName] = useState("Encanador Piloto");
   const [minhas, setMinhas] = useState<Solicitacao[]>([]);
   const [consultaTel, setConsultaTel] = useState("");
+  const [consultaNum, setConsultaNum] = useState("");
   const [marca, setMarca] = useState<{ visivel: boolean; texto?: string }>({ visivel: false });
 
   async function carregarCatalogo() {
@@ -63,6 +64,7 @@ export function Solicitar() {
       });
       setIdentifier(res.identifier);
       setConsultaTel(telefone);
+      setConsultaNum(res.identifier);
       setPasso("ok");
     } catch (e) {
       setErro((e as Error).message);
@@ -71,19 +73,26 @@ export function Solicitar() {
     }
   }
 
-  async function carregarMinhas() {
+  // Acompanhar pede o número do pedido E o telefone: só o telefone não
+  // mostra nem cancela pedido de ninguém.
+  async function carregarMinhas(numero = consultaNum) {
     setErro("");
+    const num = numero.trim().toUpperCase();
+    if (!/^[A-Z]+-\d+$/.test(num)) {
+      setErro("Informe o número do pedido (ex.: SOL-12).");
+      return;
+    }
     if (!isValidPhoneBR(digitsOnly(consultaTel))) {
       setErro("Informe o telefone com DDD.");
       return;
     }
     setEnviando(true);
     try {
-      const r = await api<{ solicitacoes: Solicitacao[] }>(
+      const r = await api<{ solicitacao: Solicitacao }>(
         "GET",
-        `/api/public/minhas-solicitacoes?telefone=${encodeURIComponent(digitsOnly(consultaTel))}`,
+        `/api/public/solicitacoes/${encodeURIComponent(num)}?telefone=${encodeURIComponent(digitsOnly(consultaTel))}`,
       );
-      setMinhas(r.solicitacoes);
+      setMinhas([r.solicitacao]);
       setPasso("minhas");
     } catch (e) {
       setErro((e as Error).message);
@@ -99,7 +108,7 @@ export function Solicitar() {
       await api("POST", `/api/public/solicitacoes/${encodeURIComponent(id)}/cancelar`, {
         telefone: digitsOnly(consultaTel),
       });
-      await carregarMinhas();
+      await carregarMinhas(id);
     } catch (e) {
       setErro((e as Error).message);
     } finally {
@@ -116,8 +125,11 @@ export function Solicitar() {
           Sua solicitação <span class="font-mono" style={{ fontWeight: 600 }}>{identifier}</span> entrou na fila da {shopName}.
           Em breve você recebe o orçamento pelo WhatsApp.
         </p>
-        <button class="btn-primary" style={{ marginTop: 24 }} onClick={carregarMinhas}>
-          Ver e cancelar meus pedidos
+        <p style={{ color: "#4A4640", fontSize: 14 }}>
+          Guarde o número do pedido: para acompanhar ou cancelar, ele é pedido junto com o telefone.
+        </p>
+        <button class="btn-primary" style={{ marginTop: 24 }} onClick={() => carregarMinhas(identifier)}>
+          Ver ou cancelar este pedido
         </button>
         <a
           href={tenant ? `/solicitar?tenant=${encodeURIComponent(tenant)}` : "/solicitar"}
@@ -142,14 +154,14 @@ export function Solicitar() {
     return (
       <div style={{ maxWidth: 480, margin: "0 auto", padding: 20, minHeight: "100dvh" }}>
         <MarcaTopo visivel={marca.visivel} />
-        <h1 style={{ fontSize: 24, margin: "16px 0 8px" }}>Meus pedidos</h1>
+        <h1 style={{ fontSize: 24, margin: "16px 0 8px" }}>Meu pedido</h1>
         <p style={{ color: "#57534C", margin: "0 0 16px" }}>{shopName}</p>
         {erro && (
           <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>
             {erro}
           </p>
         )}
-        {minhas.length === 0 && <p style={{ color: "#57534C" }}>Nenhum pedido neste telefone.</p>}
+        {minhas.length === 0 && <p style={{ color: "#57534C" }}>Pedido não encontrado.</p>}
         {minhas.map((s) => (
           <div key={s.id} style={{ marginBottom: 14, paddingBottom: 12, borderBottom: "1px solid #D4CEC2" }}>
             <p style={{ margin: 0, fontWeight: 600 }} class="font-mono">{s.identifier}</p>
@@ -236,7 +248,16 @@ export function Solicitar() {
           </button>
           <div style={{ marginTop: 24, paddingTop: 16, borderTop: "1px solid #D4CEC2" }}>
             <p style={{ margin: "0 0 8px", color: "#57534C", fontSize: 14 }}>Já pediu serviço?</p>
-            <label class="label" for="consultaTel">Telefone com DDD</label>
+            <label class="label" for="consultaNum">Número do pedido</label>
+            <input
+              id="consultaNum"
+              class="field"
+              value={consultaNum}
+              onInput={(e) => setConsultaNum((e.target as HTMLInputElement).value)}
+              placeholder="SOL-12"
+              autoCapitalize="characters"
+            />
+            <label class="label" for="consultaTel" style={{ marginTop: 12 }}>Telefone com DDD</label>
             <input
               id="consultaTel"
               class="field"
@@ -245,8 +266,8 @@ export function Solicitar() {
               placeholder="(81) 99999-0000"
               inputMode="tel"
             />
-            <button class="btn-secondary" style={{ marginTop: 12 }} disabled={enviando} onClick={carregarMinhas}>
-              Ver meus pedidos
+            <button class="btn-secondary" style={{ marginTop: 12 }} disabled={enviando} onClick={() => carregarMinhas()}>
+              Ver meu pedido
             </button>
           </div>
         </div>
