@@ -345,18 +345,24 @@ O que o Worker garante hoje (testes em `src/server/seguranca.test.ts`):
   piloto aberto, Cloudflare Access nem PIN/segredo global
   (`FACIN_OWNER_PIN`, `FACIN_JWT_SECRET`, `CF_ACCESS_*` saíram).
 - **PIN.** `/api/owner/setup` sem token só cria o primeiro PIN do piloto
-  `default` numa instalação nova; qualquer outra empresa dá 404. A dona
-  logada na conta cria o PIN dela uma vez.
+  `default` numa instalação nova e só com o segredo do suporte
+  (`x-facin-suporte` igual ao `FACIN_SUPORTE_TOKEN`); sem ele, ou para
+  qualquer outra empresa, 404. A dona logada na conta cria o PIN dela uma
+  vez; trocar é em Ajustes (`POST /api/owner/pin`), com o PIN atual ou a
+  senha da conta, e derruba as sessões antigas. PIN novo tem de 6 a 8
+  dígitos; os antigos de 4 continuam entrando até a dona trocar.
 - **Google.** O `id_token` é conferido no Google (`core/google.ts`) e a
-  conta é achada pelo `google_sub`. Um e-mail que já tem conta com senha não
+  conta é achada pelo `google_sub`, e só entra se o e-mail confirmado pelo
+  Google for o da conta (um id plantado pelo código antigo não vale). Um e-mail que já tem conta com senha não
   é ligado ao Google (409: entre com a senha). Sem `GOOGLE_CLIENT_ID`
   (segredo do Worker), o login com Google responde 503.
 - **Limite de tentativas** (`core/limite.ts`, contado antes de conferir,
   então pedidos em paralelo não furam; cada bloqueio seguido dobra, até
-  24 h): 5 tentativas de PIN por empresa ou de senha por e-mail, 20 por IP,
-  em 15 min; cadastro no máximo 5 por IP por hora; pedir serviço 10 por hora
-  por IP e empresa; consultar ou cancelar pedido 10 a cada 15 min por IP.
-  PIN e senha em PBKDF2.
+  24 h, com teto por dia): 5 tentativas de PIN por empresa ou de senha por
+  e-mail, 20 por IP, em 15 min; Google e suporte também por IP; cadastro no
+  máximo 5 por IP por hora; pedir serviço 30 por hora por IP e empresa,
+  contado só com o formulário certo; consultar ou cancelar pedido 20 a cada
+  15 min por IP e empresa (esses dois sem dobrar). PIN e senha em PBKDF2.
 - **Empresa que não existe** (sem linha em `tenants`, fora o piloto): as
   rotas públicas respondem 404 sem gravar nada.
 - **Plano pago** só pelo thelinkpays ou pelo suporte
@@ -365,16 +371,21 @@ O que o Worker garante hoje (testes em `src/server/seguranca.test.ts`):
   na empresa do pedido.
 - **Endereço do cliente.** Nenhuma rota pública devolve endereço, descrição
   do problema, valores, nome ou telefone do cliente. Acompanhar ou cancelar
-  exige o número SOL-N E o telefone (não há lista só pelo telefone) e mostra
+  exige o código do pedido E o telefone (não há lista só pelo telefone) e mostra
   só número, tipo de serviço, status e data. Pedido público com o telefone
   de um cliente já cadastrado não muda o cadastro dele.
 - **Pix, WhatsApp e nome por empresa**, em Ajustes. `FACIN_PIX_*`,
   `FACIN_WHATSAPP` e `FACIN_SHOP_NAME` só valem para o piloto `default`.
-- **SOL-N** sai de um contador único e atômico no D1.
+- **Código do pedido** `SOL-N-XXXXXX`: o número sai de um contador único e
+  atômico no D1 e o sufixo é aleatório (30 bits), então saber o próprio
+  código não leva ao do vizinho. Código antigo (`SOL-N`) não abre nada na
+  página pública; a empresa vê no painel.
 - **Troca de endereço (slug)** uma vez só, antes do plano pago, numa
   transação só. Endereço em uso (qualquer linha em qualquer tabela, inclusive
   empresa antiga sem linha em `tenants`, ou endereço antigo de outra
-  empresa) dá 409 e nada é apagado. O cadastro pega o próximo endereço livre.
+  empresa) dá 409 e nada é apagado. O cadastro pega o próximo endereço livre,
+  num lote só com a conta e o seed. O endereço antigo fica reservado e as
+  rotas públicas nele respondem 404.
 
 Migração a aplicar no D1 que já existe, **antes** do merge (o merge publica o
 Worker): `wrangler d1 migrations apply db-encanador --remote`
