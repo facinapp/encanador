@@ -347,23 +347,36 @@ O que o Worker garante hoje (testes em `src/server/seguranca.test.ts`):
 - **PIN.** `/api/owner/setup` sem token só cria o primeiro PIN do piloto
   `default` numa instalação nova; qualquer outra empresa dá 404. A dona
   logada na conta cria o PIN dela uma vez.
-- **Google.** O `id_token` é conferido no Google (`core/google.ts`). Sem
-  `GOOGLE_CLIENT_ID` (segredo do Worker), o login com Google responde 503.
-- **Limite de tentativas** (`core/limite.ts`): 5 erros de PIN por empresa ou
-  de senha por e-mail, 20 por IP, em 15 min, bloqueiam; cadastro no máximo 5
-  por IP por hora. PIN e senha em PBKDF2.
+- **Google.** O `id_token` é conferido no Google (`core/google.ts`) e a
+  conta é achada pelo `google_sub`. Um e-mail que já tem conta com senha não
+  é ligado ao Google (409: entre com a senha). Sem `GOOGLE_CLIENT_ID`
+  (segredo do Worker), o login com Google responde 503.
+- **Limite de tentativas** (`core/limite.ts`, contado antes de conferir,
+  então pedidos em paralelo não furam; cada bloqueio seguido dobra, até
+  24 h): 5 tentativas de PIN por empresa ou de senha por e-mail, 20 por IP,
+  em 15 min; cadastro no máximo 5 por IP por hora; pedir serviço 10 por hora
+  por IP e empresa; consultar ou cancelar pedido 10 a cada 15 min por IP.
+  PIN e senha em PBKDF2.
+- **Empresa que não existe** (sem linha em `tenants`, fora o piloto): as
+  rotas públicas respondem 404 sem gravar nada.
 - **Plano pago** só pelo thelinkpays ou pelo suporte
   (`/api/suporte/plano` com `FACIN_SUPORTE_TOKEN`); o dono nunca marca.
 - **Isolamento.** Todo JOIN liga o `tenant_id`; ids do corpo são conferidos
   na empresa do pedido.
 - **Endereço do cliente.** Nenhuma rota pública devolve endereço, descrição
-  do problema, valores, nome ou telefone do cliente. Pelo telefone (e o
-  número SOL-N) o cliente vê só número, tipo de serviço, status e data.
+  do problema, valores, nome ou telefone do cliente. Acompanhar ou cancelar
+  exige o número SOL-N E o telefone (não há lista só pelo telefone) e mostra
+  só número, tipo de serviço, status e data. Pedido público com o telefone
+  de um cliente já cadastrado não muda o cadastro dele.
 - **Pix, WhatsApp e nome por empresa**, em Ajustes. `FACIN_PIX_*`,
   `FACIN_WHATSAPP` e `FACIN_SHOP_NAME` só valem para o piloto `default`.
 - **SOL-N** sai de um contador único e atômico no D1.
-- **Troca de endereço (slug)** uma vez só, antes do plano pago.
+- **Troca de endereço (slug)** uma vez só, antes do plano pago, numa
+  transação só. Endereço em uso (qualquer linha em qualquer tabela, inclusive
+  empresa antiga sem linha em `tenants`, ou endereço antigo de outra
+  empresa) dá 409 e nada é apagado. O cadastro pega o próximo endereço livre.
 
 Migração a aplicar no D1 que já existe, **antes** do merge (o merge publica o
 Worker): `wrangler d1 migrations apply db-encanador --remote`
-(`migrations/0002_seguranca.sql`).
+(`migrations/0002_seguranca.sql`). Ela também cria a linha em `tenants` das
+empresas antigas que só tinham `owner_auth` ou conta.
