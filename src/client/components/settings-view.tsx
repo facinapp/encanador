@@ -1,6 +1,6 @@
-/** Ajustes: taxa de visita, validade do orçamento, expediente, sinal e Pix. */
+/** Ajustes: taxa de visita, validade do orçamento, expediente, sinal, Pix e PIN do painel. */
 import { useEffect, useState } from "preact/hooks";
-import { api } from "../api";
+import { api, setToken } from "../api";
 import { ErrorRetry, Skeleton, ScreenTitle, OkBanner } from "./ui";
 
 interface Settings {
@@ -208,6 +208,60 @@ export function SettingsView() {
       })}
 
       <button type="button" class="btn-primary" style={{ marginTop: 20 }} onClick={salvar}>Salvar</button>
+
+      <TrocarPin />
     </div>
+  );
+}
+
+/**
+ * Criar ou trocar o PIN do painel: pede o PIN atual ou a senha da conta (um
+ * aparelho logado sozinho não troca). Depois da troca, os outros aparelhos
+ * precisam entrar de novo; este recebe a sessão nova.
+ */
+function TrocarPin() {
+  const [prova, setProva] = useState("");
+  const [novo, setNovo] = useState("");
+  const [erro, setErro] = useState("");
+  const [ok, setOk] = useState("");
+  const [enviando, setEnviando] = useState(false);
+
+  async function trocar() {
+    setErro("");
+    setOk("");
+    if (!/^\d{6,8}$/.test(novo)) { setErro("O PIN novo precisa ter de 6 a 8 dígitos."); return; }
+    if (!prova) { setErro("Informe o PIN atual ou a senha da conta."); return; }
+    setEnviando(true);
+    try {
+      // O servidor confere como PIN atual e, se não for, como senha da conta.
+      const res = await api<{ token: string; tenant: string }>("POST", "/api/owner/pin", {
+        pin_novo: novo, pin_atual: prova, senha: prova,
+      });
+      setToken(res.token, res.tenant);
+      setProva("");
+      setNovo("");
+      setOk("PIN salvo. Nos outros aparelhos, entre de novo.");
+    } catch (e) {
+      setErro((e as Error).message);
+    } finally {
+      setEnviando(false);
+    }
+  }
+
+  return (
+    <>
+      <h2 class="section-h">PIN do painel</h2>
+      {erro && <ErrorRetry erro={erro} />}
+      {ok && <OkBanner>{ok}</OkBanner>}
+      <label class="label" for="pin-prova">PIN atual ou senha da conta</label>
+      <input id="pin-prova" class="field" type="password" autocomplete="current-password" value={prova}
+        onInput={(e) => setProva((e.target as HTMLInputElement).value)} />
+      <label class="label" for="pin-novo" style={{ marginTop: 16 }}>PIN novo (6 a 8 dígitos)</label>
+      <input id="pin-novo" class="field pin-field" type="password" inputMode="numeric" maxLength={8} autocomplete="new-password" value={novo}
+        onInput={(e) => setNovo((e.target as HTMLInputElement).value.replace(/\D/g, ""))} />
+      <button type="button" class="btn-secondary" style={{ marginTop: 16 }} disabled={enviando} onClick={trocar}>
+        {enviando ? "Aguarde..." : "Salvar PIN"}
+      </button>
+    </>
   );
 }

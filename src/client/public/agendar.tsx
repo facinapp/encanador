@@ -1,7 +1,7 @@
 /** Solicitação pública em 3 passos: tipo → endereço/problema → dados. */
 import { useEffect, useState } from "preact/hooks";
 import { api, tenantFromLocation, type TipoServico, type Solicitacao } from "../api";
-import { formatPhoneBR, isValidPhoneBR, digitsOnly } from "../../shared/format";
+import { formatPhoneBR, isValidPhoneBR, telefoneBR } from "../../shared/format";
 import { MarcaRodape, MarcaTopo } from "./marca";
 
 type Passo = 1 | 2 | 3 | "ok" | "minhas";
@@ -48,7 +48,7 @@ export function Solicitar() {
 
   async function enviar() {
     setErro("");
-    if (!isValidPhoneBR(digitsOnly(telefone))) {
+    if (!isValidPhoneBR(telefoneBR(telefone))) {
       setErro("Informe o telefone com DDD.");
       return;
     }
@@ -56,7 +56,7 @@ export function Solicitar() {
     try {
       const res = await api<{ identifier: string }>("POST", "/api/public/solicitacoes", {
         nome,
-        telefone: digitsOnly(telefone),
+        telefone: telefoneBR(telefone),
         email,
         tipo_servico_id: tipoId,
         endereco,
@@ -73,16 +73,18 @@ export function Solicitar() {
     }
   }
 
-  // Acompanhar pede o número do pedido E o telefone: só o telefone não
+  // Acompanhar pede o código do pedido E o telefone: só o telefone não
   // mostra nem cancela pedido de ninguém.
   async function carregarMinhas(numero = consultaNum) {
     setErro("");
     const num = numero.trim().toUpperCase();
-    if (!/^[A-Z]+-\d+$/.test(num)) {
-      setErro("Informe o número do pedido (ex.: SOL-12).");
+    // Formato novo: SOL-12-K7Q2MX. O antigo (SOL-12) vai ao servidor, que
+    // explica que só a empresa consulta esse.
+    if (!/^[A-Z]+-\d+(-[0-9A-Z]{6})?$/.test(num)) {
+      setErro("Informe o código do pedido como aparece na confirmação (ex.: SOL-12-K7Q2MX).");
       return;
     }
-    if (!isValidPhoneBR(digitsOnly(consultaTel))) {
+    if (!isValidPhoneBR(telefoneBR(consultaTel))) {
       setErro("Informe o telefone com DDD.");
       return;
     }
@@ -90,7 +92,7 @@ export function Solicitar() {
     try {
       const r = await api<{ solicitacao: Solicitacao }>(
         "GET",
-        `/api/public/solicitacoes/${encodeURIComponent(num)}?telefone=${encodeURIComponent(digitsOnly(consultaTel))}`,
+        `/api/public/solicitacoes/${encodeURIComponent(num)}?telefone=${encodeURIComponent(telefoneBR(consultaTel))}`,
       );
       setMinhas([r.solicitacao]);
       setPasso("minhas");
@@ -106,7 +108,7 @@ export function Solicitar() {
     setEnviando(true);
     try {
       await api("POST", `/api/public/solicitacoes/${encodeURIComponent(id)}/cancelar`, {
-        telefone: digitsOnly(consultaTel),
+        telefone: telefoneBR(consultaTel),
       });
       await carregarMinhas(id);
     } catch (e) {
@@ -126,7 +128,7 @@ export function Solicitar() {
           Em breve você recebe o orçamento pelo WhatsApp.
         </p>
         <p style={{ color: "#4A4640", fontSize: 14 }}>
-          Guarde o número do pedido: para acompanhar ou cancelar, ele é pedido junto com o telefone.
+          Guarde o código do pedido (com as letras do final): para acompanhar ou cancelar, ele é pedido junto com o telefone.
         </p>
         <button class="btn-primary" style={{ marginTop: 24 }} onClick={() => carregarMinhas(identifier)}>
           Ver ou cancelar este pedido
@@ -248,13 +250,13 @@ export function Solicitar() {
           </button>
           <div style={{ marginTop: 24, paddingTop: 16, borderTop: "1px solid #D4CEC2" }}>
             <p style={{ margin: "0 0 8px", color: "#57534C", fontSize: 14 }}>Já pediu serviço?</p>
-            <label class="label" for="consultaNum">Número do pedido</label>
+            <label class="label" for="consultaNum">Código do pedido</label>
             <input
               id="consultaNum"
               class="field"
               value={consultaNum}
               onInput={(e) => setConsultaNum((e.target as HTMLInputElement).value)}
-              placeholder="SOL-12"
+              placeholder="SOL-12-K7Q2MX"
               autoCapitalize="characters"
             />
             <label class="label" for="consultaTel" style={{ marginTop: 12 }}>Telefone com DDD</label>
@@ -347,7 +349,7 @@ export function Solicitar() {
             <button class="btn-secondary" onClick={() => setPasso(2)}>Voltar</button>
             <button
               class="btn-primary"
-              disabled={enviando || nome.trim().length < 2 || !isValidPhoneBR(digitsOnly(telefone))}
+              disabled={enviando || nome.trim().length < 2 || !isValidPhoneBR(telefoneBR(telefone))}
               onClick={enviar}
             >
               {enviando ? "Enviando..." : "Enviar pedido"}

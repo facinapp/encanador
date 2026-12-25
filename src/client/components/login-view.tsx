@@ -55,7 +55,7 @@ export function LoginView({ onLogin }: { onLogin: () => void }) {
   async function entrarPin() {
     setErroPin("");
     if (criarPin) {
-      if (pin.length < 4) { setErroPin("O PIN precisa de pelo menos 4 dígitos."); return; }
+      if (pin.length < 6) { setErroPin("O PIN novo precisa de pelo menos 6 dígitos."); return; }
       if (pin !== pin2) { setErroPin("Os PINs não conferem."); return; }
     }
     setEnviando(true);
@@ -70,7 +70,7 @@ export function LoginView({ onLogin }: { onLogin: () => void }) {
       const msg = (e as Error).message;
       if (msg.includes("Nenhum PIN criado")) {
         setCriarPin(true);
-        setErroPin("Crie o PIN de acesso do painel (4 a 8 dígitos). Só a primeira vez.");
+        setErroPin("Crie o PIN de acesso do painel (6 a 8 dígitos). Só a primeira vez.");
       } else {
         setErroPin(msg);
       }
