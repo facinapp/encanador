@@ -3,11 +3,13 @@
  *
  * Sem gateway e sem webhook: o suporte ativa o plano com o token
  * FACIN_SUPORTE_TOKEN (secret do Worker). Sem o secret, a rota fica
- * desligada (503). O dono não troca o próprio plano pelo painel.
+ * desligada (503). O dono não troca o próprio plano pelo painel. Tentativas
+ * por IP têm o mesmo limite dos logins.
  */
 import { Hono } from "hono";
 import { get } from "../db.ts";
 import { ativarPlano, estadoPlano } from "../lib/plano.ts";
+import { LIMITE_IP, ipDoPedido, tentar, mensagemBloqueio } from "../core/limite.ts";
 
 export const suporteRoutes = new Hono();
 
@@ -24,6 +26,9 @@ suporteRoutes.post("/api/suporte/plano", async (c) => {
   const env = (c.env ?? {}) as Record<string, unknown>;
   const segredo = typeof env.FACIN_SUPORTE_TOKEN === "string" ? env.FACIN_SUPORTE_TOKEN : "";
   if (segredo.length < 16) return c.json({ error: "Ativação manual desligada neste ambiente." }, 503);
+  // Limite por IP antes de conferir o segredo: ninguém fica chutando o token.
+  const espera = await tentar([[`suporte:${ipDoPedido(c)}`, LIMITE_IP]]);
+  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const enviado = c.req.header("x-facin-suporte") ?? "";
   if (!mesmoToken(enviado, segredo)) return c.json({ error: "Acesso negado." }, 401);
 

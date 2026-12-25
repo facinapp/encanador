@@ -18,6 +18,16 @@ export function formatPhoneBR(value: string): string {
 }
 
 /** Telefone válido para agendar: DDD + 8 ou 9 dígitos. */
+/**
+ * Telefone como o servidor guarda: só dígitos, sem o +55 do Brasil
+ * (`+55 81 99999-0000` e `(81) 99999-0000` são o mesmo número).
+ */
+export function telefoneBR(value: string): string {
+  const d = digitsOnly(value);
+  if ((d.length === 12 || d.length === 13) && d.startsWith("55")) return d.slice(2);
+  return d;
+}
+
 export function isValidPhoneBR(value: string): boolean {
   const d = digitsOnly(value);
   if (d.length !== 10 && d.length !== 11) return false;

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "./index.ts";
 import { makeTestDb } from "./test-db.ts";
+import { comoDono } from "./test-helpers.ts";
 
 function isoOf(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -14,11 +15,11 @@ function nextWorkday(): string {
 }
 
 function setup() {
-  const { db } = makeTestDb();
+  const { db, sqlite } = makeTestDb();
   const app = createApp();
   const env = { DB: db as never };
   const req = async (path: string, init?: RequestInit, headers?: Record<string, string>) => {
-    const res = await app.request(path, { ...init, headers: { "content-type": "application/json", ...(headers ?? {}) } }, env);
+    const res = await app.request(path, { ...init, headers: { "content-type": "application/json", ...(await comoDono(sqlite, path, headers ?? {})) } }, env);
     const body = await res.json().catch(() => ({}));
     return { res, body: body as Record<string, any> };
   };
@@ -81,9 +82,9 @@ test("fase3: trocar o slug move o tenant sem perder os dados", async () => {
   }, { ...auth(token), "x-facin-tenant": tenant });
   assert.equal(slug.res.status, 200);
   assert.equal(slug.body.tenant, "hidro-norte");
-  const minhas = await req("/api/public/minhas-solicitacoes?telefone=(81) 99999-1111&tenant=hidro-norte");
-  assert.equal(minhas.body.solicitacoes.length, 1);
-  assert.equal(minhas.body.solicitacoes[0].identifier, "SOL-1");
+  const minha = await req(`/api/public/solicitacoes/${booked.body.identifier}?telefone=(81) 99999-1111&tenant=hidro-norte`);
+  assert.equal(minha.res.status, 200, JSON.stringify(minha.body));
+  assert.equal(minha.body.solicitacao.identifier, booked.body.identifier);
   const stale = await req("/api/auth/slug", {
     method: "POST",
     body: JSON.stringify({ slug: "default" }),
@@ -168,8 +169,9 @@ test("fase3: opt-out de WhatsApp não gera fila; retorno lista quem sumiu", asyn
       endereco: "Rua C, 30 — Espinheiro", descricao_problema: "Torneira pingando sem parar",
     }),
   });
-  const clienteId = booked.body.solicitacao.cliente_id as number;
   const solicitacaoId = booked.body.solicitacao.id as number;
+  // A resposta pública não traz dados do cliente; o dono vê no painel.
+  const clienteId = (await req(`/api/owner/solicitacoes/${solicitacaoId}`)).body.cliente_id as number;
   await req(`/api/owner/clientes/${clienteId}/opt-out`, {
     method: "POST", body: JSON.stringify({ nao_receber_whatsapp: true }),
   });

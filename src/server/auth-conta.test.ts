@@ -128,7 +128,7 @@ test("auth conta: token do tenant A não acessa dados do tenant B", async () => 
   });
   assert.equal(listaB.res.status, 200);
   assert.equal(listaB.body.solicitacoes.length, 1);
-  assert.equal(listaB.body.solicitacoes[0].identifier, "SOL-1");
+  assert.equal(listaB.body.solicitacoes[0].identifier, createdB.body.identifier);
 });
 
 test("auth conta: login recria owner_auth ausente e o token passa a validar", async () => {

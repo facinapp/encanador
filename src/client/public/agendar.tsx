@@ -1,7 +1,7 @@
 /** Solicitação pública em 3 passos: tipo → endereço/problema → dados. */
 import { useEffect, useState } from "preact/hooks";
 import { api, tenantFromLocation, type TipoServico, type Solicitacao } from "../api";
-import { formatPhoneBR, isValidPhoneBR, digitsOnly } from "../../shared/format";
+import { formatPhoneBR, isValidPhoneBR, telefoneBR } from "../../shared/format";
 import { MarcaRodape, MarcaTopo } from "./marca";
 
 type Passo = 1 | 2 | 3 | "ok" | "minhas";
@@ -23,6 +23,7 @@ export function Solicitar() {
   const [shopName, setShopName] = useState("Encanador Piloto");
   const [minhas, setMinhas] = useState<Solicitacao[]>([]);
   const [consultaTel, setConsultaTel] = useState("");
+  const [consultaNum, setConsultaNum] = useState("");
   const [marca, setMarca] = useState<{ visivel: boolean; texto?: string }>({ visivel: false });
 
   async function carregarCatalogo() {
@@ -47,7 +48,7 @@ export function Solicitar() {
 
   async function enviar() {
     setErro("");
-    if (!isValidPhoneBR(digitsOnly(telefone))) {
+    if (!isValidPhoneBR(telefoneBR(telefone))) {
       setErro("Informe o telefone com DDD.");
       return;
     }
@@ -55,7 +56,7 @@ export function Solicitar() {
     try {
       const res = await api<{ identifier: string }>("POST", "/api/public/solicitacoes", {
         nome,
-        telefone: digitsOnly(telefone),
+        telefone: telefoneBR(telefone),
         email,
         tipo_servico_id: tipoId,
         endereco,
@@ -63,6 +64,7 @@ export function Solicitar() {
       });
       setIdentifier(res.identifier);
       setConsultaTel(telefone);
+      setConsultaNum(res.identifier);
       setPasso("ok");
     } catch (e) {
       setErro((e as Error).message);
@@ -71,19 +73,28 @@ export function Solicitar() {
     }
   }
 
-  async function carregarMinhas() {
+  // Acompanhar pede o código do pedido E o telefone: só o telefone não
+  // mostra nem cancela pedido de ninguém.
+  async function carregarMinhas(numero = consultaNum) {
     setErro("");
-    if (!isValidPhoneBR(digitsOnly(consultaTel))) {
+    const num = numero.trim().toUpperCase();
+    // Formato novo: SOL-12-K7Q2MX. O antigo (SOL-12) vai ao servidor, que
+    // explica que só a empresa consulta esse.
+    if (!/^[A-Z]+-\d+(-[0-9A-Z]{6})?$/.test(num)) {
+      setErro("Informe o código do pedido como aparece na confirmação (ex.: SOL-12-K7Q2MX).");
+      return;
+    }
+    if (!isValidPhoneBR(telefoneBR(consultaTel))) {
       setErro("Informe o telefone com DDD.");
       return;
     }
     setEnviando(true);
     try {
-      const r = await api<{ solicitacoes: Solicitacao[] }>(
+      const r = await api<{ solicitacao: Solicitacao }>(
         "GET",
-        `/api/public/minhas-solicitacoes?telefone=${encodeURIComponent(digitsOnly(consultaTel))}`,
+        `/api/public/solicitacoes/${encodeURIComponent(num)}?telefone=${encodeURIComponent(telefoneBR(consultaTel))}`,
       );
-      setMinhas(r.solicitacoes);
+      setMinhas([r.solicitacao]);
       setPasso("minhas");
     } catch (e) {
       setErro((e as Error).message);
@@ -97,9 +108,9 @@ export function Solicitar() {
     setEnviando(true);
     try {
       await api("POST", `/api/public/solicitacoes/${encodeURIComponent(id)}/cancelar`, {
-        telefone: digitsOnly(consultaTel),
+        telefone: telefoneBR(consultaTel),
       });
-      await carregarMinhas();
+      await carregarMinhas(id);
     } catch (e) {
       setErro((e as Error).message);
     } finally {
@@ -116,8 +127,11 @@ export function Solicitar() {
           Sua solicitação <span class="font-mono" style={{ fontWeight: 600 }}>{identifier}</span> entrou na fila da {shopName}.
           Em breve você recebe o orçamento pelo WhatsApp.
         </p>
-        <button class="btn-primary" style={{ marginTop: 24 }} onClick={carregarMinhas}>
-          Ver e cancelar meus pedidos
+        <p style={{ color: "#4A4640", fontSize: 14 }}>
+          Guarde o código do pedido (com as letras do final): para acompanhar ou cancelar, ele é pedido junto com o telefone.
+        </p>
+        <button class="btn-primary" style={{ marginTop: 24 }} onClick={() => carregarMinhas(identifier)}>
+          Ver ou cancelar este pedido
         </button>
         <a
           href={tenant ? `/solicitar?tenant=${encodeURIComponent(tenant)}` : "/solicitar"}
@@ -142,21 +156,20 @@ export function Solicitar() {
     return (
       <div style={{ maxWidth: 480, margin: "0 auto", padding: 20, minHeight: "100dvh" }}>
         <MarcaTopo visivel={marca.visivel} />
-        <h1 style={{ fontSize: 24, margin: "16px 0 8px" }}>Meus pedidos</h1>
+        <h1 style={{ fontSize: 24, margin: "16px 0 8px" }}>Meu pedido</h1>
         <p style={{ color: "#57534C", margin: "0 0 16px" }}>{shopName}</p>
         {erro && (
           <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>
             {erro}
           </p>
         )}
-        {minhas.length === 0 && <p style={{ color: "#57534C" }}>Nenhum pedido neste telefone.</p>}
+        {minhas.length === 0 && <p style={{ color: "#57534C" }}>Pedido não encontrado.</p>}
         {minhas.map((s) => (
           <div key={s.id} style={{ marginBottom: 14, paddingBottom: 12, borderBottom: "1px solid #D4CEC2" }}>
             <p style={{ margin: 0, fontWeight: 600 }} class="font-mono">{s.identifier}</p>
             <p style={{ margin: "4px 0 0", color: "#4A4640", fontSize: 14 }}>
               {s.tipo_servico_nome} · {s.status}
             </p>
-            <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 13 }}>{s.endereco}</p>
             {!["concluida", "cancelada", "recusada"].includes(s.status) && (
               <button
                 class="btn-secondary"
@@ -237,7 +250,16 @@ export function Solicitar() {
           </button>
           <div style={{ marginTop: 24, paddingTop: 16, borderTop: "1px solid #D4CEC2" }}>
             <p style={{ margin: "0 0 8px", color: "#57534C", fontSize: 14 }}>Já pediu serviço?</p>
-            <label class="label" for="consultaTel">Telefone com DDD</label>
+            <label class="label" for="consultaNum">Código do pedido</label>
+            <input
+              id="consultaNum"
+              class="field"
+              value={consultaNum}
+              onInput={(e) => setConsultaNum((e.target as HTMLInputElement).value)}
+              placeholder="SOL-12-K7Q2MX"
+              autoCapitalize="characters"
+            />
+            <label class="label" for="consultaTel" style={{ marginTop: 12 }}>Telefone com DDD</label>
             <input
               id="consultaTel"
               class="field"
@@ -246,8 +268,8 @@ export function Solicitar() {
               placeholder="(81) 99999-0000"
               inputMode="tel"
             />
-            <button class="btn-secondary" style={{ marginTop: 12 }} disabled={enviando} onClick={carregarMinhas}>
-              Ver meus pedidos
+            <button class="btn-secondary" style={{ marginTop: 12 }} disabled={enviando} onClick={() => carregarMinhas()}>
+              Ver meu pedido
             </button>
           </div>
         </div>
@@ -327,7 +349,7 @@ export function Solicitar() {
             <button class="btn-secondary" onClick={() => setPasso(2)}>Voltar</button>
             <button
               class="btn-primary"
-              disabled={enviando || nome.trim().length < 2 || !isValidPhoneBR(digitsOnly(telefone))}
+              disabled={enviando || nome.trim().length < 2 || !isValidPhoneBR(telefoneBR(telefone))}
               onClick={enviar}
             >
               {enviando ? "Enviando..." : "Enviar pedido"}

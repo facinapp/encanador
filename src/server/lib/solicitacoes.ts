@@ -73,8 +73,8 @@ const SOLICITACAO_SELECT = `
   SELECT s.*, c.name as cliente_name, c.phone as cliente_phone,
          t.nome as tipo_servico_nome, t.area as tipo_servico_area
   FROM solicitacoes s
-  LEFT JOIN clientes c ON c.id = s.cliente_id
-  LEFT JOIN tipos_servico t ON t.id = s.tipo_servico_id
+  LEFT JOIN clientes c ON c.id = s.cliente_id AND c.tenant_id = s.tenant_id
+  LEFT JOIN tipos_servico t ON t.id = s.tipo_servico_id AND t.tenant_id = s.tenant_id
 `;
 
 export async function getSolicitacao(tenant: string, id: number): Promise<SolicitacaoRow | null> {
@@ -178,7 +178,7 @@ export async function caixaDoDia(tenant: string, dateISO: string): Promise<Caixa
             v.prestador_id, COALESCE(p.name, '') as prestador_name
      FROM solicitacoes s
      JOIN visitas v ON v.solicitacao_id = s.id AND v.tenant_id = s.tenant_id AND v.tipo = 'tecnica'
-     LEFT JOIN prestadores p ON p.id = v.prestador_id
+     LEFT JOIN prestadores p ON p.id = v.prestador_id AND p.tenant_id = v.tenant_id
      WHERE s.tenant_id = ? AND s.taxa_visita_cobrada > 0 AND substr(v.scheduled_date, 1, 10) = ?`,
     [tenant, dateISO],
   );
@@ -202,7 +202,7 @@ export async function caixaDoDia(tenant: string, dateISO: string): Promise<Caixa
     ? []
     : await query<{ solicitacao_id: number; prestador_id: number; prestador_name: string }>(
       `SELECT v.solicitacao_id, v.prestador_id, COALESCE(p.name, '') as prestador_name
-       FROM visitas v LEFT JOIN prestadores p ON p.id = v.prestador_id
+       FROM visitas v LEFT JOIN prestadores p ON p.id = v.prestador_id AND p.tenant_id = v.tenant_id
        WHERE v.tenant_id = ? AND v.tipo = 'execucao' AND v.status != 'cancelada'
          AND v.solicitacao_id IN (${concluidoIds.map(() => "?").join(", ")})`,
       [tenant, ...concluidoIds],
@@ -288,10 +288,10 @@ export async function resumoDoDia(tenant: string, dateISO: string): Promise<{
             v.endereco, v.status, COALESCE(p.name, '') as prestador_name,
             COALESCE(c.name, '') as cliente_name, COALESCE(t.nome, '') as tipo_servico_nome
      FROM visitas v
-     JOIN solicitacoes s ON s.id = v.solicitacao_id
-     LEFT JOIN prestadores p ON p.id = v.prestador_id
-     LEFT JOIN clientes c ON c.id = s.cliente_id
-     LEFT JOIN tipos_servico t ON t.id = s.tipo_servico_id
+     JOIN solicitacoes s ON s.id = v.solicitacao_id AND s.tenant_id = v.tenant_id
+     LEFT JOIN prestadores p ON p.id = v.prestador_id AND p.tenant_id = v.tenant_id
+     LEFT JOIN clientes c ON c.id = s.cliente_id AND c.tenant_id = s.tenant_id
+     LEFT JOIN tipos_servico t ON t.id = s.tipo_servico_id AND t.tenant_id = s.tenant_id
      WHERE v.tenant_id = ? AND v.scheduled_date = ? AND v.status != 'cancelada'
      ORDER BY v.start_time, v.id`,
     [tenant, dateISO],

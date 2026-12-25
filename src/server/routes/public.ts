@@ -5,48 +5,104 @@
  * a solicitação em si. O tenant vem de `?tenant=` (vitrine) ou do host.
  * Nada aqui toca dado do dono. Catálogo e confirmação sempre filtram
  * por tenant_id: nenhum item de outro tenant vaza.
+ *
+ * O encanador vai à casa do cliente: nenhuma rota pública devolve
+ * endereço, descrição do problema, valores, Pix, nome ou telefone de
+ * cliente. Consultar ou cancelar exige o código do pedido E o telefone;
+ * não existe lista de pedidos só pelo telefone. A resposta é só número,
+ * tipo de serviço, status e data.
+ *
+ * O código público tem sufixo aleatório (`SOL-123-K7Q2MX`, lib/identifiers.ts):
+ * saber o próprio código não leva ao do vizinho. Código antigo (`SOL-123`)
+ * não abre nada aqui: o cliente fala com a empresa, que o vê no painel.
+ *
+ * Limites (core/limite.ts): pedir serviço, LIMITE_PUBLICO por IP e empresa,
+ * contado só depois de o formulário estar certo (sem teto por empresa, que
+ * deixaria um estranho travar a loja); consultar e cancelar, LIMITE_CONSULTA
+ * por IP e empresa. Empresa que não existe (ou endereço antigo de quem
+ * trocou): 404, antes de ler plano ou configurações.
  */
 import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
-import { getSettings } from "../lib/settings.ts";
+import { getSettings, nomeDaLoja, pixDaLoja, whatsappDaLoja } from "../lib/settings.ts";
 import { createSolicitacao } from "../lib/create-solicitacao.ts";
 import {
-  getSolicitacaoByIdentifier, listSolicitacoesForCliente, canTransition, setStatus,
+  getSolicitacaoByIdentifier, canTransition, setStatus, statusLabel,
+  type SolicitacaoRow,
 } from "../lib/solicitacoes.ts";
-import { digitsOnly, isValidPhoneBR } from "../../shared/format.ts";
+import { telefoneBR, isValidPhoneBR } from "../../shared/format.ts";
+import { CODIGO_PUBLICO_RE, normalizarCodigo } from "../lib/identifiers.ts";
 import { ensureSeeded } from "../seed.ts";
 import { getPlano } from "../lib/plano.ts";
 import { PLANO_CONFIG } from "../lib/plano-config.ts";
+import { tenantExiste } from "../lib/slug.ts";
+import { LIMITE_PUBLICO, LIMITE_CONSULTA, ipDoPedido, tentar, mensagemBloqueio } from "../core/limite.ts";
 
 export const publicRoutes = new Hono();
 
+// Empresa que não existe (sem linha em `tenants` e não é o piloto): 404
+// antes de qualquer leitura de plano, uso, thelinkpays ou gravação.
+publicRoutes.use("/api/public/*", async (c, next) => {
+  if (!(await tenantExiste(tenantId(c)))) return c.json({ error: "Empresa não encontrada." }, 404);
+  await next();
+});
+
+/** Conta a consulta/cancelamento deste IP nesta empresa; devolve os segundos de espera (0 = pode). */
+function esperaConsulta(c: Parameters<typeof ipDoPedido>[0], tenant: string): Promise<number> {
+  return tentar([[`consulta:${tenant}:${ipDoPedido(c)}`, LIMITE_CONSULTA]]);
+}
+
+const CODIGO_ANTIGO =
+  "Este número de pedido é do formato antigo e não pode ser consultado aqui. Fale com a empresa pelo WhatsApp.";
+const CODIGO_INVALIDO = "Informe o código do pedido como aparece na confirmação (ex.: SOL-12-K7Q2MX).";
+
+/** Código e telefone de uma consulta/cancelamento; `erro` quando não dá nem para procurar. */
+function lerConsulta(identifierBruto: string, telefoneBruto: string): { identifier: string; telefone: string; erro?: string } {
+  const identifier = normalizarCodigo(identifierBruto);
+  const telefone = telefoneBR(telefoneBruto);
+  if (!isValidPhoneBR(telefone)) return { identifier, telefone, erro: "Informe o telefone com DDD." };
+  if (!CODIGO_PUBLICO_RE.test(identifier)) {
+    return { identifier, telefone, erro: /^[A-Z]{2,8}-\d{1,12}$/.test(identifier) ? CODIGO_ANTIGO : CODIGO_INVALIDO };
+  }
+  return { identifier, telefone };
+}
+
 async function nomePublico(tenant: string, c: { env?: Record<string, unknown> }): Promise<string> {
-  const settings = await getSettings(tenant);
-  if (settings.nome) return settings.nome;
-  const row = await get<{ nome: string }>(
-    "SELECT nome FROM tenants WHERE tenant_id = ?", [tenant],
-  ).catch(() => null);
-  if (row?.nome) return row.nome;
-  return (c.env?.FACIN_SHOP_NAME as string) || "Encanador Piloto";
+  return nomeDaLoja(tenant, await getSettings(tenant), c.env);
+}
+
+/**
+ * O que uma rota pública mostra de uma solicitação. Sem endereço, sem
+ * descrição, sem valores, sem nome ou telefone do cliente.
+ */
+function solicitacaoPublica(s: SolicitacaoRow & { created_at?: string }) {
+  return {
+    id: s.id,
+    identifier: s.identifier,
+    status: s.status,
+    status_label: statusLabel(s.status),
+    tipo_servico_nome: s.tipo_servico_nome ?? "",
+    created_at: s.created_at ?? "",
+  };
 }
 
 publicRoutes.get("/api/public/loja", async (c) => {
   await ensureSeeded();
   const tenant = tenantId(c);
   const settings = await getSettings(tenant);
-  const nome = await nomePublico(tenant, c);
+  const nome = nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined);
   return c.json({
     tenant,
     nome,
-    whatsapp: settings.whatsapp,
+    whatsapp: whatsappDaLoja(settings, tenant, c.env as Record<string, unknown> | undefined),
     endereco: settings.endereco,
     horarios: settings.horarios,
     taxa_visita: settings.taxa_visita,
     marca_facin: (await getPlano(tenant)).plano === "gratis",
     marca_atribuicao: PLANO_CONFIG.marcaAtribuicao,
     pix: {
-      configurado: Boolean(c.env?.FACIN_PIX_CHAVE && c.env?.FACIN_PIX_NOME && c.env?.FACIN_PIX_CIDADE),
+      configurado: pixDaLoja(settings, tenant, c.env as Record<string, unknown> | undefined, nome) !== null,
     },
   });
 });
@@ -75,6 +131,7 @@ publicRoutes.get("/api/public/prestadores", async (c) => {
 publicRoutes.post("/api/public/solicitacoes", async (c) => {
   await ensureSeeded();
   const tenant = tenantId(c);
+  const chave = `pub:${tenant}:${ipDoPedido(c)}`;
   const body = await c.req.json().catch(() => null) as {
     nome?: string; telefone?: string; email?: string;
     tipo_servico_id?: number; endereco?: string; descricao_problema?: string;
@@ -89,56 +146,50 @@ publicRoutes.post("/api/public/solicitacoes", async (c) => {
     endereco: body.endereco ?? "",
     descricaoProblema: body.descricao_problema ?? "",
     origem: "solicitacao_publica",
+    // Conta só o pedido que passou na validação: erro de formulário não gasta o limite.
+    antesDeGravar: async () => {
+      const espera = await tentar([[chave, LIMITE_PUBLICO]]);
+      return espera > 0 ? mensagemBloqueio(espera) : null;
+    },
   });
-  if (!result.ok) return c.json({ error: result.error }, 400);
+  if (!result.ok) return c.json({ error: result.error }, result.status ?? 400);
   const solicitacao = await getSolicitacaoByIdentifier(tenant, result.identifier!);
   return c.json({
     ok: true,
     identifier: result.identifier,
-    solicitacao,
+    solicitacao: solicitacao ? solicitacaoPublica(solicitacao) : null,
   }, 201);
-});
-
-publicRoutes.get("/api/public/minhas-solicitacoes", async (c) => {
-  await ensureSeeded();
-  const tenant = tenantId(c);
-  const telefone = digitsOnly(c.req.query("telefone") ?? "");
-  if (!isValidPhoneBR(telefone)) return c.json({ error: "Informe o telefone com DDD." }, 400);
-  const cliente = await get<{ id: number }>(
-    "SELECT id FROM clientes WHERE tenant_id = ? AND phone = ?", [tenant, telefone],
-  );
-  if (!cliente) return c.json({ solicitacoes: [] });
-  const rows = await listSolicitacoesForCliente(tenant, cliente.id);
-  return c.json({ solicitacoes: rows });
 });
 
 publicRoutes.get("/api/public/solicitacoes/:identifier", async (c) => {
   await ensureSeeded();
   const tenant = tenantId(c);
-  const identifier = String(c.req.param("identifier") ?? "").trim().toUpperCase();
-  const telefone = digitsOnly(c.req.query("telefone") ?? "");
-  if (!isValidPhoneBR(telefone)) return c.json({ error: "Informe o telefone com DDD." }, 400);
+  const { identifier, telefone, erro } = lerConsulta(c.req.param("identifier") ?? "", c.req.query("telefone") ?? "");
+  if (erro) return c.json({ error: erro }, 400);
+  const espera = await esperaConsulta(c, tenant);
+  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const solicitacao = await getSolicitacaoByIdentifier(tenant, identifier);
   if (!solicitacao) return c.json({ error: "Solicitação não encontrada." }, 404);
-  if (digitsOnly(solicitacao.cliente_phone) !== telefone) {
+  if (telefoneBR(solicitacao.cliente_phone) !== telefone) {
     return c.json({ error: "Solicitação não encontrada." }, 404);
   }
-  return c.json({ solicitacao });
+  return c.json({ solicitacao: solicitacaoPublica(solicitacao) });
 });
 
 publicRoutes.post("/api/public/solicitacoes/:identifier/cancelar", async (c) => {
   await ensureSeeded();
   const tenant = tenantId(c);
-  const identifier = String(c.req.param("identifier") ?? "").trim().toUpperCase();
   const body = await c.req.json().catch(() => null) as { telefone?: string } | null;
-  const telefone = digitsOnly(body?.telefone ?? c.req.query("telefone") ?? "");
-  if (!isValidPhoneBR(telefone)) return c.json({ error: "Informe o telefone com DDD." }, 400);
+  const { identifier, telefone, erro } = lerConsulta(c.req.param("identifier") ?? "", body?.telefone ?? c.req.query("telefone") ?? "");
+  if (erro) return c.json({ error: erro }, 400);
+  const espera = await esperaConsulta(c, tenant);
+  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const solicitacao = await getSolicitacaoByIdentifier(tenant, identifier);
-  if (!solicitacao || digitsOnly(solicitacao.cliente_phone) !== telefone) {
+  if (!solicitacao || telefoneBR(solicitacao.cliente_phone) !== telefone) {
     return c.json({ error: "Solicitação não encontrada." }, 404);
   }
   if (solicitacao.status === "cancelada") {
-    return c.json({ ok: true, solicitacao });
+    return c.json({ ok: true, solicitacao: solicitacaoPublica(solicitacao) });
   }
   if (!canTransition(solicitacao.status, "cancelada")) {
     return c.json({ error: "Esta solicitação não pode mais ser cancelada." }, 400);
@@ -159,7 +210,7 @@ publicRoutes.post("/api/public/solicitacoes/:identifier/cancelar", async (c) => 
     );
   }
   const updated = await getSolicitacaoByIdentifier(tenant, identifier);
-  return c.json({ ok: true, solicitacao: updated });
+  return c.json({ ok: true, solicitacao: updated ? solicitacaoPublica(updated) : null });
 });
 
 publicRoutes.get("/api/public/auth-config", async (c) => {
@@ -183,6 +234,6 @@ publicRoutes.get("/api/public/tenant", async (c) => {
   return c.json({
     tenant,
     nome: settings.nome || row?.nome || "",
-    whatsapp: settings.whatsapp || row?.whatsapp || "",
+    whatsapp: whatsappDaLoja(settings, tenant, c.env as Record<string, unknown> | undefined) || row?.whatsapp || "",
   });
 });

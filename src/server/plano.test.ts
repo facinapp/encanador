@@ -48,7 +48,7 @@ async function novaSolicitacao(req: Req, c: { tenant: string; h: Record<string, 
       endereco: "Rua A, 10, Centro",
       descricao_problema: "Torneira pingando na cozinha",
     }),
-  }, c.h);
+  }, { ...c.h, "cf-connecting-ip": `192.0.2.${telSeq % 250}` }); // um cliente por IP: o limite público é por IP
   assert.equal(r.res.status, 201, JSON.stringify(r.body));
   return r.body.solicitacao.id as number;
 }
@@ -287,16 +287,22 @@ test("plano: tenant A não vê nem afeta o uso do tenant B", async () => {
   assert.equal((await req(`/api/public/loja?tenant=${b.tenant}`)).body.marca_facin, false);
 });
 
-test("plano: trocar o slug mantém plano e uso", async () => {
+test("plano: trocar o slug mantém plano e uso; com plano pago, só pelo suporte", async () => {
   fixarRelogio("2026-09-01T15:00:00Z");
   const { req } = setup();
+  const pago = await conta(req, "p@hidro.com", "Hidro P");
+  await req("/api/suporte/plano", {
+    method: "POST", body: JSON.stringify({ tenant: pago.tenant, plano: "pago" }),
+  }, { "x-facin-suporte": TOKEN_SUPORTE });
+  const negado = await req("/api/auth/slug", { method: "POST", body: JSON.stringify({ slug: "hidro-p-novo" }) }, pago.h);
+  assert.equal(negado.res.status, 403);
   const c = await conta(req, "g@hidro.com", "Hidro G");
   await enviarVarios(req, c, 2);
-  await req("/api/suporte/plano", {
-    method: "POST", body: JSON.stringify({ tenant: c.tenant, plano: "pago" }),
-  }, { "x-facin-suporte": TOKEN_SUPORTE });
   const slug = await req("/api/auth/slug", { method: "POST", body: JSON.stringify({ slug: "hidro-g-novo" }) }, c.h);
   assert.equal(slug.res.status, 200, JSON.stringify(slug.body));
+  await req("/api/suporte/plano", {
+    method: "POST", body: JSON.stringify({ tenant: "hidro-g-novo", plano: "pago" }),
+  }, { "x-facin-suporte": TOKEN_SUPORTE });
   const login = await req("/api/auth/login", { method: "POST", body: JSON.stringify({ email: "g@hidro.com", senha: "senha123" }) });
   assert.equal(login.res.status, 200);
   const p = await plano(req, { h: { authorization: `Bearer ${login.body.token}`, "x-facin-tenant": "hidro-g-novo" } });

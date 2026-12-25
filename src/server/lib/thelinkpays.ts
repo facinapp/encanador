@@ -15,7 +15,7 @@
  * pedido, antes das rotas.
  */
 import { get, run } from "../db.ts";
-import { createThelinkpays, type Thelinkpays, type ThelinkpaysPlan } from "./thelinkpays-sdk.ts";
+import { createThelinkpays, type Thelinkpays, type ThelinkpaysPlan } from "../core/thelinkpays-sdk.ts";
 
 const TABELA = "tenant_plano";
 
@@ -55,6 +55,8 @@ export async function planoThelinkpays(tenant: string): Promise<ThelinkpaysPlan 
 
 export interface SincronizacaoPlano {
   ligado: boolean;
+  /** O thelinkpays respondeu agora? false quando desligado ou fora do ar. */
+  respondeu: boolean;
   /** Plano local depois da sincronização. */
   plano: "gratis" | "pago";
   /** De onde veio o plano local ('manual', 'thelinkpays'...). */
@@ -80,7 +82,9 @@ export async function sincronizarPlano(tenant: string, atualizar = false): Promi
     if (remoto?.plan === "paid") {
       await run(`INSERT OR IGNORE INTO ${TABELA} (tenant_id) VALUES (?)`, [tenant]);
       await run(
-        `UPDATE ${TABELA} SET plano = 'pago', origem = 'thelinkpays' WHERE tenant_id = ? AND plano <> 'pago'`,
+        // Também vence uma ativação manual antiga (pago com validade no
+        // passado), que senão continuaria valendo grátis.
+        `UPDATE ${TABELA} SET plano = 'pago', origem = 'thelinkpays', valido_ate = '' WHERE tenant_id = ? AND (plano <> 'pago' OR origem <> 'thelinkpays')`,
         [tenant],
       );
     } else if (remoto?.plan === "free") {
@@ -98,6 +102,7 @@ export async function sincronizarPlano(tenant: string, atualizar = false): Promi
   } catch { /* tabela ainda não criada: grátis */ }
   return {
     ligado: thelinkpaysLigado(),
+    respondeu: remoto !== null,
     plano: local.plano === "pago" ? "pago" : "gratis",
     origem: local.origem,
   };

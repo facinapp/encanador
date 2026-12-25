@@ -4,7 +4,7 @@
 import { Hono } from "hono";
 import { tenantId } from "../lib/tenancy.ts";
 import { requireOwner } from "../lib/auth.ts";
-import { getSettings } from "../lib/settings.ts";
+import { getSettings, nomeDaLoja } from "../lib/settings.ts";
 import { listarRetorno } from "../lib/retencao.ts";
 import { retornoMessage, waMeLink } from "../../shared/mensagens.ts";
 
@@ -20,7 +20,7 @@ retencaoRoutes.get("/api/retencao/retorno", async (c) => {
   const settings = await getSettings(tenant);
   const hoje = new Date().toISOString().slice(0, 10);
   const lista = await listarRetorno(tenant, settings.retorno_dias, hoje);
-  const shopName = settings.nome || (c.env?.FACIN_SHOP_NAME as string) || "Encanador Piloto";
+  const shopName = nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined);
   return c.json({
     lista: lista.map((r) => {
       const mensagem = retornoMessage({

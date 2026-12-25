@@ -1,32 +1,13 @@
-# Security Policy
+# Segurança
 
-## Supported versions
+## Como avisar de uma falha
 
-The latest tagged release is the only one that gets fixes. Self-hosted deployments have to update themselves.
+Não abra issue pública. Use o [aviso privado de vulnerabilidade](https://github.com/facinapp/encanador/security/advisories/new) deste repositório. Diga o que achou, como reproduzir e o que um atacante ganha com isso.
 
-## Reporting a vulnerability
+## O que este app guarda
 
-Please **don't** open a public issue for a security problem.
+Worker na Cloudflare com D1 (`db-encanador`). Cada empresa é um `tenant_id`; guarda clientes (nome, telefone, endereço da casa), pedidos de serviço, orçamentos, visitas e o Pix da empresa. O plano pago é vendido no thelinkpays.
 
-Use GitHub's [private vulnerability reporting](https://github.com/Booyaka101/studio-os/security/advisories/new) instead. Expect a first response within a week.
+Está no escopo: qualquer coisa que deixe uma empresa ler ou mudar dados de outra, que mostre dado de cliente numa rota pública, que dê acesso ao painel sem o token da própria empresa, que fure o limite de tentativas, ou que marque o plano pago sem o thelinkpays ou o suporte.
 
-Please include what you found, how to reproduce it, and what an attacker gets out of it.
-
-## What this touches
-
-Self-hosted. It holds your customers' booking data and talks to your own payment account. Nothing is sent to us.
-
-- **It holds your customers' data**: names, contact details, bookings and pack balances, in your own database. Nothing is sent to us, ever.
-- **Payments run through Stripe Checkout on your own account.** Card details are entered on Stripe's hosted page and never reach this application. Keep your webhook signing secret secret; an attacker holding it can forge payment events.
-- **Sessions, CSRF and rate limiting** are in scope, and so is anything that lets one studio read another's data.
-- **Staff TOTP and recovery codes** are in scope, including partial-login bypass,
-  accepted-code replay, account lockout bypass and secret disclosure. Enrollment
-  is optional. Keep TOTP_ENCRYPTION_KEY and APP_SECRET outside database backups;
-  the default database-stored APP_SECRET does not protect sessions from database
-  readers. Never include live authenticator keys or recovery codes in a report.
-
-## Scope
-
-In scope: anything that leaks a credential, reads data belonging to someone else, or lets untrusted input reach code execution.
-
-Out of scope: findings that require an attacker to already control the machine it runs on.
+O que o app garante hoje está na seção "Segurança" do README.

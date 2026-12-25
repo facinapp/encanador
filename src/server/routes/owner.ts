@@ -3,13 +3,19 @@
  * clientes, prestadores e caixa.
  *
  * O PIN (setup/login/status) é público por necessidade; o resto passa
- * pela guarda do index.ts e exige login (Access, PIN ou modo piloto).
+ * pela guarda do index.ts e exige o token do dono do próprio tenant.
+ * O login por PIN tem limite de tentativas por tenant e por IP, contado
+ * antes de conferir e crescente a cada bloqueio.
  */
 import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
-import { requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, ownerHasPin, accessConfigured } from "../lib/auth.ts";
-import { getSettings } from "../lib/settings.ts";
+import { requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, ownerHasPin, criarPinDaConta, trocarPin, suporteAutorizado } from "../lib/auth.ts";
+import {
+  LIMITE_CONTA, LIMITE_IP, ipDoPedido, tentar,
+  limparTentativas, mensagemBloqueio as mensagemBloqueioLogin,
+} from "../core/limite.ts";
+import { getSettings, nomeDaLoja } from "../lib/settings.ts";
 import {
   getSolicitacao, listSolicitacoes, listSolicitacoesForCliente,
   caixaDoDia, resumoDoDia, canTransition, setStatus, statusLabel,
@@ -44,13 +50,29 @@ async function guard(c: Parameters<typeof requireOwner>[0]) {
 
 /* ---------- PIN do dono ---------- */
 
+// Sem token, o setup só cria o primeiro PIN do piloto (`default`) numa
+// instalação nova, e só com o segredo do suporte (`x-facin-suporte`); sem
+// ele, 404. Uma empresa cadastrada só cria o PIN já logada na conta.
 ownerRoutes.post("/api/owner/setup", async (c) => {
   const tenant = tenantId(c);
   const body = await c.req.json().catch(() => null) as { pin?: string } | null;
-  const result = await setupOwnerPin(c, tenant, String(body?.pin ?? ""));
+  const pin = String(body?.pin ?? "");
+  const owner = await requireOwner(c as never);
+  if (owner) {
+    const result = await criarPinDaConta(owner.tenant, pin);
+    if (!result.ok) return c.json({ error: result.error }, result.status ?? 400);
+    return c.json({ ok: true });
+  }
+  if (!suporteAutorizado(c as never)) {
+    return c.json({ error: "Empresa não encontrada. Para criar a sua, faça o cadastro com e-mail e senha." }, 404);
+  }
+  if (await ownerHasPin(c, tenant)) {
+    return c.json({ error: "PIN já criado para esta empresa — entre com o PIN." }, 409);
+  }
+  const result = await setupOwnerPin(c, tenant, pin);
   if (!result.ok) {
-    const status = result.error?.includes("já criado") ? 409 : 400;
-    return c.json({ error: result.error }, status);
+    if (result.status === 409) return c.json({ error: "Entre com a conta da empresa para criar o PIN." }, 401);
+    return c.json({ error: result.error }, result.status ?? 400);
   }
   return c.json({ ok: true });
 });
@@ -58,21 +80,46 @@ ownerRoutes.post("/api/owner/setup", async (c) => {
 ownerRoutes.post("/api/owner/login", async (c) => {
   const tenant = tenantId(c);
   const body = await c.req.json().catch(() => null) as { pin?: string } | null;
+  // Conta a tentativa ANTES de conferir o PIN: uma rajada em paralelo não
+  // passa do limite. Cada bloqueio seguido dobra (core/limite.ts).
+  const chavePin = `pin:${tenant}`;
+  const espera = await tentar([[chavePin, LIMITE_CONTA], [`ip:${ipDoPedido(c)}`, LIMITE_IP]]);
+  if (espera > 0) return c.json({ error: mensagemBloqueioLogin(espera) }, 429);
   const result = await loginOwnerPin(c, tenant, String(body?.pin ?? ""));
   if (!result.ok) return c.json({ error: result.error }, 401);
+  await limparTentativas(chavePin);
   return c.json({ ok: true, token: result.token, tenant });
+});
+
+// Trocar (ou criar) o PIN já logado: pede o PIN atual ou a senha da conta,
+// com o mesmo limite do login (a conferência do PIN atual é um palpite).
+ownerRoutes.post("/api/owner/pin", async (c) => {
+  const owner = await requireOwner(c as never);
+  if (!owner) return c.json({ error: "Login necessário." }, 401);
+  const body = await c.req.json().catch(() => null) as { pin_novo?: string; pin_atual?: string; senha?: string } | null;
+  const pinNovo = String(body?.pin_novo ?? "");
+  if (!body?.pin_atual && !body?.senha) {
+    return c.json({ error: "Confirme com o PIN atual ou a senha da conta." }, 400);
+  }
+  const chavePin = `pin:${owner.tenant}`;
+  const espera = await tentar([[chavePin, LIMITE_CONTA], [`ip:${ipDoPedido(c)}`, LIMITE_IP]]);
+  if (espera > 0) return c.json({ error: mensagemBloqueioLogin(espera) }, 429);
+  const result = await trocarPin(owner.tenant, pinNovo, { pinAtual: body?.pin_atual, senha: body?.senha });
+  if (!result.ok) return c.json({ error: result.error }, result.status ?? 400);
+  await limparTentativas(chavePin);
+  return c.json({ ok: true, token: result.token, tenant: owner.tenant });
 });
 
 ownerRoutes.get("/api/owner/status", async (c) => {
   const tenant = tenantId(c);
   const hasPin = await ownerHasPin(c, tenant);
-  return c.json({ tenant, hasPin, accessConfigured: accessConfigured(c) });
+  return c.json({ tenant, hasPin });
 });
 
 ownerRoutes.get("/api/owner/me", async (c) => {
   const owner = await requireOwnerStrict(c);
   if (!owner) return c.json({ error: "Login necessário." }, 401);
-  return c.json({ tenant: owner.tenant, email: owner.email ?? null, iss: owner.iss ?? null });
+  return c.json({ tenant: owner.tenant, iss: owner.iss ?? null });
 });
 
 /* ---------- Resumo e caixa ---------- */
@@ -84,7 +131,7 @@ ownerRoutes.get("/api/owner/resumo", async (c) => {
   const data = c.req.query("data") ?? todayISO();
   const resumo = await resumoDoDia(tenant, data);
   const settings = await getSettings(tenant);
-  return c.json({ ...resumo, shopName: settings.nome || (c.env?.FACIN_SHOP_NAME as string) || "Encanador Piloto" });
+  return c.json({ ...resumo, shopName: nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined) });
 });
 
 ownerRoutes.get("/api/owner/caixa", async (c) => {
@@ -120,7 +167,7 @@ ownerRoutes.get("/api/owner/solicitacoes/:id", async (c) => {
   const orcamentos = await listOrcamentos(tenant, solicitacao.id);
   const visitas = await query(
     `SELECT v.*, p.name as prestador_name FROM visitas v
-     LEFT JOIN prestadores p ON p.id = v.prestador_id
+     LEFT JOIN prestadores p ON p.id = v.prestador_id AND p.tenant_id = v.tenant_id
      WHERE v.tenant_id = ? AND v.solicitacao_id = ? ORDER BY v.scheduled_date, v.start_time`,
     [tenant, solicitacao.id],
   );
@@ -244,7 +291,7 @@ ownerRoutes.post("/api/owner/orcamentos/:id/enviar", async (c) => {
   const orcamento = await getOrcamento(tenant, id);
   const solicitacao = orcamento ? await getSolicitacao(tenant, orcamento.solicitacao_id) : null;
   const settings = await getSettings(tenant);
-  const shopName = settings.nome || (c.env?.FACIN_SHOP_NAME as string) || "Encanador Piloto";
+  const shopName = nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined);
   let whatsapp_link = "";
   let mensagem = "";
   if (solicitacao && orcamento) {
@@ -310,7 +357,7 @@ ownerRoutes.post("/api/owner/visitas", async (c) => {
   });
   if (!result.ok) return c.json({ error: result.error }, 400);
   const settings = await getSettings(tenant);
-  const shopName = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Encanador Piloto";
+  const shopName = nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined);
   const visita = await carregarVisitaFila(tenant, result.visitaId!);
   if (visita) await gerarFilaParaVisita(tenant, shopName, visita, settings.lembrete_janelas);
   return c.json({ ok: true, id: result.visitaId, visita: await getVisita(tenant, result.visitaId!) }, 201);
@@ -327,6 +374,18 @@ ownerRoutes.post("/api/owner/visitas/:id/cancelar", async (c) => {
 });
 
 /* ---------- Cadastros ---------- */
+
+/** Só texto, número, sim/não ou vazio: um objeto no corpo dava 500 no banco. */
+function valoresSimples(body: Record<string, unknown>, cols: string[]): boolean {
+  return cols.every((col) => {
+    const v = body[col];
+    return v === undefined || v === null || ["string", "number", "boolean"].includes(typeof v);
+  });
+}
+
+function simples(v: unknown): unknown {
+  return typeof v === "boolean" ? (v ? 1 : 0) : v;
+}
 
 function crud(table: string, cols: string[], required: string[], defaults: Record<string, unknown> = {}) {
   const r = new Hono();
@@ -347,7 +406,8 @@ function crud(table: string, cols: string[], required: string[], defaults: Recor
         return c.json({ error: `Informe ${col}.` }, 400);
       }
     }
-    const values = cols.map((col) => body[col] ?? defaults[col] ?? null);
+    if (!valoresSimples(body, cols)) return c.json({ error: "Dados inválidos." }, 400);
+    const values = cols.map((col) => simples(body[col] ?? defaults[col] ?? null));
     const res = await run(
       `INSERT INTO ${table} (tenant_id, ${cols.join(", ")}) VALUES (?, ${cols.map(() => "?").join(", ")})`,
       [tenant, ...values],
@@ -359,9 +419,10 @@ function crud(table: string, cols: string[], required: string[], defaults: Recor
     const tenant = tenantId(c);
     const body = await c.req.json().catch(() => null) as Record<string, unknown> | null;
     if (!body) return c.json({ error: "Dados inválidos." }, 400);
+    if (!valoresSimples(body, cols)) return c.json({ error: "Dados inválidos." }, 400);
     const sets = cols.filter((col) => body[col] !== undefined).map((col) => `${col} = ?`);
     if (sets.length === 0) return c.json({ error: "Nada para atualizar." }, 400);
-    const values = cols.filter((col) => body[col] !== undefined).map((col) => body[col]);
+    const values = cols.filter((col) => body[col] !== undefined).map((col) => simples(body[col]));
     await run(
       `UPDATE ${table} SET ${sets.join(", ")}, updated_at = datetime('now') WHERE id = ? AND tenant_id = ?`,
       [...values, Number(c.req.param("id")), tenant],

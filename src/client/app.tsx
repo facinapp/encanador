@@ -28,14 +28,8 @@ export function App() {
     setErroBoot("");
     setChecando(true);
     try {
-      const token = getToken();
-      if (!token) {
-        const s = await api<{ hasPin: boolean; accessConfigured?: boolean }>("GET", "/api/owner/status");
-        if (!s.hasPin && !s.accessConfigured) setLogado(true);
-        else setLogado(false);
-      } else {
-        setLogado(true);
-      }
+      // Sem token não há painel: não existe mais modo piloto aberto.
+      setLogado(Boolean(getToken()));
     } catch (e) {
       setErroBoot((e as Error).message || "Não foi possível abrir o painel.");
       setLogado(false);

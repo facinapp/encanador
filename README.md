@@ -1,5 +1,10 @@
 # Studio OS
 
+> **Atenção:** o app no ar é o facin encanador (Hono no Cloudflare Workers +
+> D1 + Preact, em `src/server` e `src/client`). O "Studio OS" em Express
+> descrito abaixo era sobra de template e foi apagado do repositório; as
+> seções dele ficam só como histórico. Veja "Segurança" no fim.
+
 Self-hosted booking, class-pack and membership management for boutique studios —
 yoga, pilates, martial arts, climbing, dance, small gyms. The Mindbody escape hatch.
 
@@ -330,3 +335,59 @@ confere o plano e libera o pago.
   Studio do thelinkpays, em Apps, e aparece uma vez só.
 - Sem a chave, o app segue como antes (ativação manual pelo suporte).
 - Publicação: cada merge no branch principal publica pelo Workers Builds.
+
+## Segurança
+
+O que o Worker garante hoje (testes em `src/server/seguranca.test.ts`):
+
+- **Painel só com token.** Toda rota do dono exige o token assinado com o
+  segredo da própria empresa (`owner_auth.jwt_secret`). Não existe modo
+  piloto aberto, Cloudflare Access nem PIN/segredo global
+  (`FACIN_OWNER_PIN`, `FACIN_JWT_SECRET`, `CF_ACCESS_*` saíram).
+- **PIN.** `/api/owner/setup` sem token só cria o primeiro PIN do piloto
+  `default` numa instalação nova e só com o segredo do suporte
+  (`x-facin-suporte` igual ao `FACIN_SUPORTE_TOKEN`); sem ele, ou para
+  qualquer outra empresa, 404. A dona logada na conta cria o PIN dela uma
+  vez; trocar é em Ajustes (`POST /api/owner/pin`), com o PIN atual ou a
+  senha da conta, e derruba as sessões antigas. PIN novo tem de 6 a 8
+  dígitos; os antigos de 4 continuam entrando até a dona trocar.
+- **Google.** O `id_token` é conferido no Google (`core/google.ts`) e a
+  conta é achada pelo `google_sub`, e só entra se o e-mail confirmado pelo
+  Google for o da conta (um id plantado pelo código antigo não vale). Um e-mail que já tem conta com senha não
+  é ligado ao Google (409: entre com a senha). Sem `GOOGLE_CLIENT_ID`
+  (segredo do Worker), o login com Google responde 503.
+- **Limite de tentativas** (`core/limite.ts`, contado antes de conferir,
+  então pedidos em paralelo não furam; cada bloqueio seguido dobra, até
+  24 h, com teto por dia): 5 tentativas de PIN por empresa ou de senha por
+  e-mail, 20 por IP, em 15 min; Google e suporte também por IP; cadastro no
+  máximo 5 por IP por hora; pedir serviço 30 por hora por IP e empresa,
+  contado só com o formulário certo; consultar ou cancelar pedido 20 a cada
+  15 min por IP e empresa (esses dois sem dobrar). PIN e senha em PBKDF2.
+- **Empresa que não existe** (sem linha em `tenants`, fora o piloto): as
+  rotas públicas respondem 404 sem gravar nada.
+- **Plano pago** só pelo thelinkpays ou pelo suporte
+  (`/api/suporte/plano` com `FACIN_SUPORTE_TOKEN`); o dono nunca marca.
+- **Isolamento.** Todo JOIN liga o `tenant_id`; ids do corpo são conferidos
+  na empresa do pedido.
+- **Endereço do cliente.** Nenhuma rota pública devolve endereço, descrição
+  do problema, valores, nome ou telefone do cliente. Acompanhar ou cancelar
+  exige o código do pedido E o telefone (não há lista só pelo telefone) e mostra
+  só número, tipo de serviço, status e data. Pedido público com o telefone
+  de um cliente já cadastrado não muda o cadastro dele.
+- **Pix, WhatsApp e nome por empresa**, em Ajustes. `FACIN_PIX_*`,
+  `FACIN_WHATSAPP` e `FACIN_SHOP_NAME` só valem para o piloto `default`.
+- **Código do pedido** `SOL-N-XXXXXX`: o número sai de um contador único e
+  atômico no D1 e o sufixo é aleatório (30 bits), então saber o próprio
+  código não leva ao do vizinho. Código antigo (`SOL-N`) não abre nada na
+  página pública; a empresa vê no painel.
+- **Troca de endereço (slug)** uma vez só, antes do plano pago, numa
+  transação só. Endereço em uso (qualquer linha em qualquer tabela, inclusive
+  empresa antiga sem linha em `tenants`, ou endereço antigo de outra
+  empresa) dá 409 e nada é apagado. O cadastro pega o próximo endereço livre,
+  num lote só com a conta e o seed. O endereço antigo fica reservado e as
+  rotas públicas nele respondem 404.
+
+Migração a aplicar no D1 que já existe, **antes** do merge (o merge publica o
+Worker): `wrangler d1 migrations apply db-encanador --remote`
+(`migrations/0002_seguranca.sql`). Ela também cria a linha em `tenants` das
+empresas antigas que só tinham `owner_auth` ou conta.

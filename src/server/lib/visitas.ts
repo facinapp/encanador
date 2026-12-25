@@ -159,9 +159,9 @@ export async function getVisita(tenant: string, id: number): Promise<VisitaRow |
   return (await get<VisitaRow>(
     `SELECT v.*, p.name as prestador_name, s.identifier, c.name as cliente_name
      FROM visitas v
-     LEFT JOIN prestadores p ON p.id = v.prestador_id
-     LEFT JOIN solicitacoes s ON s.id = v.solicitacao_id
-     LEFT JOIN clientes c ON c.id = s.cliente_id
+     LEFT JOIN prestadores p ON p.id = v.prestador_id AND p.tenant_id = v.tenant_id
+     LEFT JOIN solicitacoes s ON s.id = v.solicitacao_id AND s.tenant_id = v.tenant_id
+     LEFT JOIN clientes c ON c.id = s.cliente_id AND c.tenant_id = s.tenant_id
      WHERE v.id = ? AND v.tenant_id = ?`,
     [id, tenant],
   )) ?? null;
@@ -171,9 +171,9 @@ export async function listVisitasForDate(tenant: string, dateISO: string): Promi
   return query<VisitaRow>(
     `SELECT v.*, p.name as prestador_name, s.identifier, c.name as cliente_name
      FROM visitas v
-     LEFT JOIN prestadores p ON p.id = v.prestador_id
-     LEFT JOIN solicitacoes s ON s.id = v.solicitacao_id
-     LEFT JOIN clientes c ON c.id = s.cliente_id
+     LEFT JOIN prestadores p ON p.id = v.prestador_id AND p.tenant_id = v.tenant_id
+     LEFT JOIN solicitacoes s ON s.id = v.solicitacao_id AND s.tenant_id = v.tenant_id
+     LEFT JOIN clientes c ON c.id = s.cliente_id AND c.tenant_id = s.tenant_id
      WHERE v.tenant_id = ? AND v.scheduled_date = ?
      ORDER BY v.start_time, v.id`,
     [tenant, dateISO],
@@ -186,9 +186,9 @@ export async function listVisitasForPrestador(
   return query<VisitaRow>(
     `SELECT v.*, p.name as prestador_name, s.identifier, c.name as cliente_name
      FROM visitas v
-     LEFT JOIN prestadores p ON p.id = v.prestador_id
-     LEFT JOIN solicitacoes s ON s.id = v.solicitacao_id
-     LEFT JOIN clientes c ON c.id = s.cliente_id
+     LEFT JOIN prestadores p ON p.id = v.prestador_id AND p.tenant_id = v.tenant_id
+     LEFT JOIN solicitacoes s ON s.id = v.solicitacao_id AND s.tenant_id = v.tenant_id
+     LEFT JOIN clientes c ON c.id = s.cliente_id AND c.tenant_id = s.tenant_id
      WHERE v.tenant_id = ? AND v.prestador_id = ? AND v.scheduled_date = ?
      ORDER BY v.start_time`,
     [tenant, prestadorId, dateISO],

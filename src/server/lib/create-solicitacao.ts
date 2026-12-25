@@ -5,9 +5,15 @@
  * telefone com DDD. E-mail é opcional. Resolve o cliente pelo telefone
  * (cria quando não existe). A solicitação nasce com número próprio por
  * empresa (SOL-N) e status "solicitada".
+ *
+ * Pedido da página pública com o telefone de um cliente já cadastrado NÃO
+ * mexe no cadastro dele (nome, endereço, e-mail): quem digitou pode não
+ * ser ele, e o técnico iria ao endereço errado. O endereço do pedido fica
+ * só na solicitação; um nome diferente do cadastro vai para as
+ * observações, para o dono conferir. Pelo painel, o dono atualiza o cliente.
  */
 import { get, run } from "../db.ts";
-import { digitsOnly, isValidPhoneBR } from "../../shared/format.ts";
+import { telefoneBR, isValidPhoneBR } from "../../shared/format.ts";
 import { nextSolicitacaoIdentifier } from "./identifiers.ts";
 
 export interface CreateSolicitacaoInput {
@@ -19,11 +25,19 @@ export interface CreateSolicitacaoInput {
   endereco: string;
   descricaoProblema: string;
   origem?: string;
+  /**
+   * Chamado depois de validar tudo e antes de gravar qualquer linha (a rota
+   * pública conta o limite aqui, para erro de formulário não pesar).
+   * Devolve uma mensagem para recusar com 429, ou null para seguir.
+   */
+  antesDeGravar?: () => Promise<string | null>;
 }
 
 export interface CreateSolicitacaoResult {
   ok: boolean;
   error?: string;
+  /** 429 quando `antesDeGravar` recusou; senão erro de formulário (400). */
+  status?: 400 | 429;
   solicitacaoId?: number;
   identifier?: string;
   clienteId?: number;
@@ -34,7 +48,7 @@ export async function createSolicitacao(
 ): Promise<CreateSolicitacaoResult> {
   const tenant = input.tenant;
   const nome = (input.nome ?? "").trim();
-  const telefone = digitsOnly(input.telefone ?? "");
+  const telefone = telefoneBR(input.telefone ?? "");
   const endereco = (input.endereco ?? "").trim();
   const descricao = (input.descricaoProblema ?? "").trim();
 
@@ -52,6 +66,11 @@ export async function createSolicitacao(
   );
   if (!tipo || tipo.ativo !== 1) return { ok: false, error: "Tipo de serviço não encontrado." };
 
+  if (input.antesDeGravar) {
+    const recusa = await input.antesDeGravar();
+    if (recusa) return { ok: false, status: 429, error: recusa };
+  }
+
   let cliente = await get<{ id: number; name: string }>(
     "SELECT id, name FROM clientes WHERE tenant_id = ? AND phone = ?",
     [tenant, telefone],
@@ -62,22 +81,26 @@ export async function createSolicitacao(
       [tenant, nome, (input.email ?? "").trim(), telefone, endereco],
     );
     cliente = { id: Number(res.lastInsertRowid), name: nome };
-  } else {
+  } else if (input.origem === "painel") {
     await run(
       "UPDATE clientes SET name = ?, endereco_padrao = ?, email = CASE WHEN ? != '' THEN ? ELSE email END, updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
       [nome, endereco, (input.email ?? "").trim(), (input.email ?? "").trim(), cliente.id, tenant],
     );
   }
 
+  const observacoes = input.origem !== "painel" && cliente.name.trim().toLowerCase() !== nome.toLowerCase()
+    ? `Nome informado no pedido: ${nome.slice(0, 80)}`
+    : "";
+
   const identifier = await nextSolicitacaoIdentifier(tenant);
   const res = await run(
     `INSERT INTO solicitacoes (
        tenant_id, identifier, cliente_id, tipo_servico_id, endereco, descricao_problema,
-       status, status_em, origem
-     ) VALUES (?, ?, ?, ?, ?, ?, 'solicitada', datetime('now'), ?)`,
+       status, status_em, origem, observacoes
+     ) VALUES (?, ?, ?, ?, ?, ?, 'solicitada', datetime('now'), ?, ?)`,
     [
       tenant, identifier, cliente.id, tipo.id, endereco, descricao,
-      input.origem ?? "solicitacao_publica",
+      input.origem ?? "solicitacao_publica", observacoes,
     ],
   );
 

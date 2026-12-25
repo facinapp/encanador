@@ -6,9 +6,9 @@
  * no caixa, sem conta escondida.
  */
 import { get, query, run } from "../db.ts";
-import { getSettings } from "./settings.ts";
+import { getSettings, nomeDaLoja, pixDaLoja } from "./settings.ts";
 import { calcularSinal } from "./retencao.ts";
-import { buildPixPayload } from "./pix.ts";
+import { buildPixPayload } from "../core/pix.ts";
 import { canTransition, getSolicitacao, setStatus } from "./solicitacoes.ts";
 import { registrarUso } from "./plano.ts";
 
@@ -197,11 +197,10 @@ export async function responderOrcamento(
   let pixPayload = "";
   if (pedirSinal) {
     sinalValor = calcularSinal(settings.sinal_tipo, settings.sinal_valor, orcamento.total);
-    const pixChave = typeof env.FACIN_PIX_CHAVE === "string" ? env.FACIN_PIX_CHAVE : "";
-    const pixNome = typeof env.FACIN_PIX_NOME === "string" ? env.FACIN_PIX_NOME : "";
-    const pixCidade = typeof env.FACIN_PIX_CIDADE === "string" ? env.FACIN_PIX_CIDADE : "";
-    if (sinalValor > 0 && pixChave && pixNome && pixCidade) {
-      pixPayload = buildPixPayload({ chave: pixChave, nome: pixNome, cidade: pixCidade, valor: sinalValor });
+    // Pix da própria empresa; o Pix do Worker (FACIN_PIX_*) só no piloto.
+    const pix = pixDaLoja(settings, tenant, env, nomeDaLoja(tenant, settings, env));
+    if (sinalValor > 0 && pix) {
+      pixPayload = buildPixPayload({ chave: pix.chave, nome: pix.nome, cidade: pix.cidade, valor: sinalValor });
       sinalStatus = "pendente";
     } else if (sinalValor > 0) {
       // Sem chave Pix real: sinal isento e registrado.

@@ -38,6 +38,10 @@ export interface Settings {
   taxa_visita: number;
   /** Validade do orçamento em dias. */
   validade_orcamento_dias: number;
+  /** Pix da própria empresa. Sem chave, o sinal não gera Pix. */
+  pix_chave: string;
+  pix_nome: string;
+  pix_cidade: string;
 }
 
 export const DIAS_SEMANA = [
@@ -69,6 +73,9 @@ export function defaultSettings(): Settings {
     sinal_valor: 0,
     taxa_visita: 80,
     validade_orcamento_dias: 7,
+    pix_chave: "",
+    pix_nome: "",
+    pix_cidade: "",
   };
 }
 
@@ -116,12 +123,16 @@ export async function getSettings(tenant: string): Promise<Settings> {
     antecedencia_minima_min: number; intervalo_min: number; horarios: string;
     lembrete_janelas: string; retorno_dias: number; sinal_tipo: string;
     sinal_valor: number; taxa_visita: number; validade_orcamento_dias: number;
+    pix_chave: string; pix_nome: string; pix_cidade: string;
   }>(
     `SELECT nome, whatsapp, endereco, antecedencia_minima_min, intervalo_min, horarios,
-            lembrete_janelas, retorno_dias, sinal_tipo, sinal_valor, taxa_visita, validade_orcamento_dias
+            lembrete_janelas, retorno_dias, sinal_tipo, sinal_valor, taxa_visita, validade_orcamento_dias,
+            pix_chave, pix_nome, pix_cidade
      FROM configuracoes WHERE tenant_id = ?`,
     [tenant],
-  ).catch(() => null);
+  );
+  // Sem .catch: se a migração 0002 não entrou (sem as colunas do Pix), o
+  // erro tem de aparecer, e não as configurações padrão no lugar das da loja.
   const base = defaultSettings();
   const fallbackNome = await tenantDisplayName(tenant);
   if (!row) {
@@ -145,6 +156,9 @@ export async function getSettings(tenant: string): Promise<Settings> {
     validade_orcamento_dias: Number.isFinite(row.validade_orcamento_dias) && row.validade_orcamento_dias >= 1
       ? Math.floor(row.validade_orcamento_dias)
       : base.validade_orcamento_dias,
+    pix_chave: row.pix_chave ?? "",
+    pix_nome: row.pix_nome ?? "",
+    pix_cidade: row.pix_cidade ?? "",
   };
 }
 
@@ -161,8 +175,8 @@ export async function saveSettings(tenant: string, settings: Settings): Promise<
     `INSERT INTO configuracoes (
        tenant_id, nome, whatsapp, endereco, antecedencia_minima_min, intervalo_min,
        horarios, lembrete_janelas, retorno_dias, sinal_tipo, sinal_valor,
-       taxa_visita, validade_orcamento_dias, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+       taxa_visita, validade_orcamento_dias, pix_chave, pix_nome, pix_cidade, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
      ON CONFLICT(tenant_id) DO UPDATE SET
        nome = excluded.nome, whatsapp = excluded.whatsapp, endereco = excluded.endereco,
        antecedencia_minima_min = excluded.antecedencia_minima_min,
@@ -170,12 +184,14 @@ export async function saveSettings(tenant: string, settings: Settings): Promise<
        lembrete_janelas = excluded.lembrete_janelas, retorno_dias = excluded.retorno_dias,
        sinal_tipo = excluded.sinal_tipo, sinal_valor = excluded.sinal_valor,
        taxa_visita = excluded.taxa_visita, validade_orcamento_dias = excluded.validade_orcamento_dias,
+       pix_chave = excluded.pix_chave, pix_nome = excluded.pix_nome, pix_cidade = excluded.pix_cidade,
        updated_at = datetime('now')`,
     [
       tenant, settings.nome, settings.whatsapp, settings.endereco,
       settings.antecedencia_minima_min, settings.intervalo_min, JSON.stringify(settings.horarios),
       JSON.stringify(settings.lembrete_janelas), settings.retorno_dias, settings.sinal_tipo,
       settings.sinal_valor, settings.taxa_visita, settings.validade_orcamento_dias,
+      settings.pix_chave, settings.pix_nome, settings.pix_cidade,
     ],
   );
 }
@@ -192,3 +208,51 @@ export function horarioDoDia(settings: Settings, dateISO: string): DiaHorario | 
   if (!dia || !dia.aberto) return null;
   return dia;
 }
+
+/**
+ * Nome da empresa nas mensagens e telas: o das configurações (ou do
+ * cadastro, que getSettings já usa como reserva). FACIN_SHOP_NAME do Worker
+ * só vale para o tenant piloto (`default`): numa empresa cadastrada, o
+ * cliente veria o nome de outra.
+ */
+export function nomeDaLoja(
+  tenant: string, settings: Settings, env: Record<string, unknown> | undefined,
+): string {
+  if (settings.nome) return settings.nome;
+  if (tenant === "default") {
+    return (typeof env?.FACIN_SHOP_NAME === "string" && env.FACIN_SHOP_NAME) || "Encanador Piloto";
+  }
+  return "Sua empresa";
+}
+
+/**
+ * Pix da empresa: o das configurações. As variáveis FACIN_PIX_* do Worker
+ * só valem para o tenant piloto (`default`), nunca para uma empresa
+ * cadastrada: o cliente dela pagaria o sinal no Pix de outra pessoa.
+ */
+export function pixDaLoja(
+  settings: Settings, tenant: string, env: Record<string, unknown> | undefined, nomeLoja: string,
+): { chave: string; nome: string; cidade: string } | null {
+  if (settings.pix_chave) {
+    return { chave: settings.pix_chave, nome: settings.pix_nome || nomeLoja, cidade: settings.pix_cidade || "BRASIL" };
+  }
+  if (tenant === "default" && typeof env?.FACIN_PIX_CHAVE === "string" && env.FACIN_PIX_CHAVE) {
+    return {
+      chave: env.FACIN_PIX_CHAVE,
+      nome: (typeof env.FACIN_PIX_NOME === "string" && env.FACIN_PIX_NOME) || nomeLoja,
+      cidade: (typeof env.FACIN_PIX_CIDADE === "string" && env.FACIN_PIX_CIDADE) || "BRASIL",
+    };
+  }
+  return null;
+}
+
+/** WhatsApp da empresa: o das configurações; FACIN_WHATSAPP só no piloto. */
+export function whatsappDaLoja(
+  settings: Settings, tenant: string, env: Record<string, unknown> | undefined,
+): string {
+  if (settings.whatsapp) return settings.whatsapp;
+  if (tenant === "default" && typeof env?.FACIN_WHATSAPP === "string") return env.FACIN_WHATSAPP;
+  return "";
+}
+
+export { chavePixValida } from "../core/pix.ts";
