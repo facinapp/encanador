@@ -20,6 +20,9 @@ CREATE TABLE IF NOT EXISTS tenants (
   tenant_id TEXT PRIMARY KEY,
   -- Troca de endereço: uma vez só, antes do plano pago.
   slug_trocado_em TEXT NOT NULL DEFAULT '',
+  -- Endereço de antes da troca: fica reservado (os links antigos dos
+  -- clientes não abrem outra empresa).
+  slug_anterior TEXT NOT NULL DEFAULT '',
   nome TEXT NOT NULL DEFAULT '',
   whatsapp TEXT NOT NULL DEFAULT '',
   created_at TEXT DEFAULT (datetime('now'))

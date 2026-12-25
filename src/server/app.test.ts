@@ -60,9 +60,12 @@ test("API: solicitação pública cria SOL-N com status solicitada", async () =>
   assert.equal(body.solicitacao.status, "solicitada");
   // Rota pública: o endereço do cliente nunca volta na resposta.
   assert.equal(body.solicitacao.endereco, undefined);
-  const minhas = await req("/api/public/minhas-solicitacoes?telefone=(81) 99999-8888");
-  assert.equal(minhas.body.solicitacoes.length, 1);
-  assert.equal(minhas.body.solicitacoes[0].identifier, "SOL-1");
+  // Acompanhar exige o número E o telefone; não há lista só pelo telefone.
+  const minha = await req("/api/public/solicitacoes/SOL-1?telefone=(81) 99999-8888");
+  assert.equal(minha.res.status, 200);
+  assert.equal(minha.body.solicitacao.identifier, "SOL-1");
+  const lista = await req("/api/public/minhas-solicitacoes?telefone=(81) 99999-8888");
+  assert.equal(lista.res.status, 404);
 });
 
 test("API: solicitação rejeita telefone sem DDD, endereço curto e tipo inválido", async () => {

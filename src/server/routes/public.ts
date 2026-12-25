@@ -8,8 +8,14 @@
  *
  * O encanador vai à casa do cliente: nenhuma rota pública devolve
  * endereço, descrição do problema, valores, Pix, nome ou telefone de
- * cliente. Quem sabe o telefone (e o número SOL-N) vê só número, tipo de
- * serviço, status e data, o bastante para acompanhar ou cancelar.
+ * cliente. Consultar ou cancelar exige o número do pedido (SOL-N) E o
+ * telefone; não existe lista de pedidos só pelo telefone. A resposta é só
+ * número, tipo de serviço, status e data.
+ *
+ * Limites (core/limite.ts): pedir serviço, 10 por hora por IP e empresa
+ * (sem teto por empresa, que deixaria um estranho travar a loja); consultar
+ * e cancelar, 10 a cada 15 min por IP. Empresa que não existe: 404, antes
+ * de ler plano ou configurações.
  */
 import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
@@ -17,15 +23,29 @@ import { tenantId } from "../lib/tenancy.ts";
 import { getSettings, nomeDaLoja, pixDaLoja, whatsappDaLoja } from "../lib/settings.ts";
 import { createSolicitacao } from "../lib/create-solicitacao.ts";
 import {
-  getSolicitacaoByIdentifier, listSolicitacoesForCliente, canTransition, setStatus, statusLabel,
+  getSolicitacaoByIdentifier, canTransition, setStatus, statusLabel,
   type SolicitacaoRow,
 } from "../lib/solicitacoes.ts";
 import { digitsOnly, isValidPhoneBR } from "../../shared/format.ts";
 import { ensureSeeded } from "../seed.ts";
 import { getPlano } from "../lib/plano.ts";
 import { PLANO_CONFIG } from "../lib/plano-config.ts";
+import { tenantExiste } from "../lib/slug.ts";
+import { LIMITE_PUBLICO, LIMITE_CONSULTA, ipDoPedido, tentar, devolverTentativa, mensagemBloqueio } from "../core/limite.ts";
 
 export const publicRoutes = new Hono();
+
+// Empresa que não existe (sem linha em `tenants` e não é o piloto): 404
+// antes de qualquer leitura de plano, uso, thelinkpays ou gravação.
+publicRoutes.use("/api/public/*", async (c, next) => {
+  if (!(await tenantExiste(tenantId(c)))) return c.json({ error: "Empresa não encontrada." }, 404);
+  await next();
+});
+
+/** Conta a consulta/cancelamento deste IP; devolve os segundos de espera (0 = pode). */
+function esperaConsulta(c: Parameters<typeof ipDoPedido>[0]): Promise<number> {
+  return tentar([[`consulta:${ipDoPedido(c)}`, LIMITE_CONSULTA]]);
+}
 
 async function nomePublico(tenant: string, c: { env?: Record<string, unknown> }): Promise<string> {
   return nomeDaLoja(tenant, await getSettings(tenant), c.env);
@@ -90,11 +110,17 @@ publicRoutes.get("/api/public/prestadores", async (c) => {
 publicRoutes.post("/api/public/solicitacoes", async (c) => {
   await ensureSeeded();
   const tenant = tenantId(c);
+  const chave = `pub:${tenant}:${ipDoPedido(c)}`;
+  const espera = await tentar([[chave, LIMITE_PUBLICO]]);
+  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const body = await c.req.json().catch(() => null) as {
     nome?: string; telefone?: string; email?: string;
     tipo_servico_id?: number; endereco?: string; descricao_problema?: string;
   } | null;
-  if (!body) return c.json({ error: "Dados inválidos." }, 400);
+  if (!body) {
+    await devolverTentativa(chave);
+    return c.json({ error: "Dados inválidos." }, 400);
+  }
   const result = await createSolicitacao({
     tenant,
     nome: body.nome ?? "",
@@ -105,7 +131,11 @@ publicRoutes.post("/api/public/solicitacoes", async (c) => {
     descricaoProblema: body.descricao_problema ?? "",
     origem: "solicitacao_publica",
   });
-  if (!result.ok) return c.json({ error: result.error }, 400);
+  if (!result.ok) {
+    // Formulário com erro não criou nada: não gasta o limite de quem digitou errado.
+    await devolverTentativa(chave);
+    return c.json({ error: result.error }, 400);
+  }
   const solicitacao = await getSolicitacaoByIdentifier(tenant, result.identifier!);
   return c.json({
     ok: true,
@@ -114,25 +144,14 @@ publicRoutes.post("/api/public/solicitacoes", async (c) => {
   }, 201);
 });
 
-publicRoutes.get("/api/public/minhas-solicitacoes", async (c) => {
-  await ensureSeeded();
-  const tenant = tenantId(c);
-  const telefone = digitsOnly(c.req.query("telefone") ?? "");
-  if (!isValidPhoneBR(telefone)) return c.json({ error: "Informe o telefone com DDD." }, 400);
-  const cliente = await get<{ id: number }>(
-    "SELECT id FROM clientes WHERE tenant_id = ? AND phone = ?", [tenant, telefone],
-  );
-  if (!cliente) return c.json({ solicitacoes: [] });
-  const rows = await listSolicitacoesForCliente(tenant, cliente.id);
-  return c.json({ solicitacoes: rows.map(solicitacaoPublica) });
-});
-
 publicRoutes.get("/api/public/solicitacoes/:identifier", async (c) => {
   await ensureSeeded();
   const tenant = tenantId(c);
   const identifier = String(c.req.param("identifier") ?? "").trim().toUpperCase();
   const telefone = digitsOnly(c.req.query("telefone") ?? "");
   if (!isValidPhoneBR(telefone)) return c.json({ error: "Informe o telefone com DDD." }, 400);
+  const espera = await esperaConsulta(c);
+  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const solicitacao = await getSolicitacaoByIdentifier(tenant, identifier);
   if (!solicitacao) return c.json({ error: "Solicitação não encontrada." }, 404);
   if (digitsOnly(solicitacao.cliente_phone) !== telefone) {
@@ -148,6 +167,8 @@ publicRoutes.post("/api/public/solicitacoes/:identifier/cancelar", async (c) => 
   const body = await c.req.json().catch(() => null) as { telefone?: string } | null;
   const telefone = digitsOnly(body?.telefone ?? c.req.query("telefone") ?? "");
   if (!isValidPhoneBR(telefone)) return c.json({ error: "Informe o telefone com DDD." }, 400);
+  const espera = await esperaConsulta(c);
+  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const solicitacao = await getSolicitacaoByIdentifier(tenant, identifier);
   if (!solicitacao || digitsOnly(solicitacao.cliente_phone) !== telefone) {
     return c.json({ error: "Solicitação não encontrada." }, 404);

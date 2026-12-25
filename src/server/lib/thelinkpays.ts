@@ -80,7 +80,9 @@ export async function sincronizarPlano(tenant: string, atualizar = false): Promi
     if (remoto?.plan === "paid") {
       await run(`INSERT OR IGNORE INTO ${TABELA} (tenant_id) VALUES (?)`, [tenant]);
       await run(
-        `UPDATE ${TABELA} SET plano = 'pago', origem = 'thelinkpays' WHERE tenant_id = ? AND plano <> 'pago'`,
+        // Também vence uma ativação manual antiga (pago com validade no
+        // passado), que senão continuaria valendo grátis.
+        `UPDATE ${TABELA} SET plano = 'pago', origem = 'thelinkpays', valido_ate = '' WHERE tenant_id = ? AND (plano <> 'pago' OR origem <> 'thelinkpays')`,
         [tenant],
       );
     } else if (remoto?.plan === "free") {

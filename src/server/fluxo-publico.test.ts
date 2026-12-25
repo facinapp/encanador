@@ -96,11 +96,6 @@ test("fluxo público: cliente vê e cancela a própria solicitação do tenant",
   assert.equal(created.res.status, 201);
   const identifier = created.body.identifier as string;
 
-  const minhas = await req(
-    `/api/public/minhas-solicitacoes?telefone=81955554444&tenant=${tenant}`,
-  );
-  assert.equal(minhas.body.solicitacoes.length, 1);
-
   const view = await req(
     `/api/public/solicitacoes/${identifier}?telefone=81955554444&tenant=${tenant}`,
   );

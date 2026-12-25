@@ -130,7 +130,9 @@ export async function getSettings(tenant: string): Promise<Settings> {
             pix_chave, pix_nome, pix_cidade
      FROM configuracoes WHERE tenant_id = ?`,
     [tenant],
-  ).catch(() => null);
+  );
+  // Sem .catch: se a migração 0002 não entrou (sem as colunas do Pix), o
+  // erro tem de aparecer, e não as configurações padrão no lugar das da loja.
   const base = defaultSettings();
   const fallbackNome = await tenantDisplayName(tenant);
   if (!row) {

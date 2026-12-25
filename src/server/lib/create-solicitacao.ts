@@ -5,6 +5,12 @@
  * telefone com DDD. E-mail é opcional. Resolve o cliente pelo telefone
  * (cria quando não existe). A solicitação nasce com número próprio por
  * empresa (SOL-N) e status "solicitada".
+ *
+ * Pedido da página pública com o telefone de um cliente já cadastrado NÃO
+ * mexe no cadastro dele (nome, endereço, e-mail): quem digitou pode não
+ * ser ele, e o técnico iria ao endereço errado. O endereço do pedido fica
+ * só na solicitação; um nome diferente do cadastro vai para as
+ * observações, para o dono conferir. Pelo painel, o dono atualiza o cliente.
  */
 import { get, run } from "../db.ts";
 import { digitsOnly, isValidPhoneBR } from "../../shared/format.ts";
@@ -62,22 +68,26 @@ export async function createSolicitacao(
       [tenant, nome, (input.email ?? "").trim(), telefone, endereco],
     );
     cliente = { id: Number(res.lastInsertRowid), name: nome };
-  } else {
+  } else if (input.origem === "painel") {
     await run(
       "UPDATE clientes SET name = ?, endereco_padrao = ?, email = CASE WHEN ? != '' THEN ? ELSE email END, updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
       [nome, endereco, (input.email ?? "").trim(), (input.email ?? "").trim(), cliente.id, tenant],
     );
   }
 
+  const observacoes = input.origem !== "painel" && cliente.name.trim().toLowerCase() !== nome.toLowerCase()
+    ? `Nome informado no pedido: ${nome.slice(0, 80)}`
+    : "";
+
   const identifier = await nextSolicitacaoIdentifier(tenant);
   const res = await run(
     `INSERT INTO solicitacoes (
        tenant_id, identifier, cliente_id, tipo_servico_id, endereco, descricao_problema,
-       status, status_em, origem
-     ) VALUES (?, ?, ?, ?, ?, ?, 'solicitada', datetime('now'), ?)`,
+       status, status_em, origem, observacoes
+     ) VALUES (?, ?, ?, ?, ?, ?, 'solicitada', datetime('now'), ?, ?)`,
     [
       tenant, identifier, cliente.id, tipo.id, endereco, descricao,
-      input.origem ?? "solicitacao_publica",
+      input.origem ?? "solicitacao_publica", observacoes,
     ],
   );
 

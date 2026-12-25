@@ -48,7 +48,7 @@ async function novaSolicitacao(req: Req, c: { tenant: string; h: Record<string, 
       endereco: "Rua A, 10, Centro",
       descricao_problema: "Torneira pingando na cozinha",
     }),
-  }, c.h);
+  }, { ...c.h, "cf-connecting-ip": `192.0.2.${telSeq % 250}` }); // um cliente por IP: o limite público é por IP
   assert.equal(r.res.status, 201, JSON.stringify(r.body));
   return r.body.solicitacao.id as number;
 }

@@ -199,9 +199,12 @@ test("público: consulta por telefone não devolve endereço, descrição nem da
   });
   assert.equal(r.status, 201);
   const proibidos = ["Rua Secreta", "Cofre", "Maria Sigilo", "81988887777", "endereco", "descricao", "cliente_phone", "total"];
+  // Não existe mais lista de pedidos só pelo telefone.
+  const lista = await req("GET", `/api/public/minhas-solicitacoes?telefone=81988887777&tenant=${loja.tenant}`);
+  assert.equal(lista.status, 404);
+  assert.equal(lista.body.solicitacoes, undefined);
   const respostas = [
     r,
-    await req("GET", `/api/public/minhas-solicitacoes?telefone=81988887777&tenant=${loja.tenant}`),
     await req("GET", `/api/public/solicitacoes/${r.body.identifier}?telefone=81988887777&tenant=${loja.tenant}`),
     await req("POST", `/api/public/solicitacoes/${r.body.identifier}/cancelar?tenant=${loja.tenant}`, { telefone: "81988887777" }),
   ];
@@ -210,9 +213,8 @@ test("público: consulta por telefone não devolve endereço, descrição nem da
     const texto = JSON.stringify(resp.body);
     for (const proibido of proibidos) assert.ok(!texto.includes(proibido), `vazou ${proibido}: ${texto}`);
   }
-  assert.equal(respostas[1].body.solicitacoes.length, 1);
-  assert.equal(respostas[1].body.solicitacoes[0].identifier, r.body.identifier);
-  assert.equal(respostas[3].body.solicitacao.status, "cancelada");
+  assert.equal(respostas[1].body.solicitacao.identifier, r.body.identifier);
+  assert.equal(respostas[2].body.solicitacao.status, "cancelada");
   // Sem o telefone certo, nada.
   const errado = await req("GET", `/api/public/solicitacoes/${r.body.identifier}?telefone=81911112222&tenant=${loja.tenant}`);
   assert.equal(errado.status, 404);
@@ -291,10 +293,10 @@ test("endereço: troca uma vez só, leva tudo junto, e não troca no plano pago"
   }, loja.auth);
   assert.equal(o.status, 201);
   assert.equal((await req("PUT", "/api/settings", { nome: "Hidro Endereço" }, loja.auth)).status, 200);
-  // Linhas soltas no endereço novo (sem dono) bateriam na chave primária: a troca não pode quebrar.
-  sqlite.prepare("INSERT INTO configuracoes (tenant_id, nome) VALUES ('endereco-novo', 'Solta')").run();
+  // Só linhas soltas de plano grátis e uso no endereço novo: essas podem
+  // sumir (bateriam na chave primária). Qualquer outra linha é 409 (teste abaixo).
   sqlite.prepare("INSERT INTO tenant_plano (tenant_id, plano) VALUES ('endereco-novo', 'gratis')").run();
-  sqlite.prepare("INSERT INTO solicitacoes (tenant_id, identifier, cliente_id, tipo_servico_id, endereco, descricao_problema) VALUES ('endereco-novo', 'SOL-999', 0, 0, 'x', 'x')").run();
+  sqlite.prepare("INSERT INTO uso_mensal (tenant_id, mes, metrica, quantidade) VALUES ('endereco-novo', '2026-01', 'orcamentos', 9)").run();
   const troca = await req("POST", "/api/auth/slug", { slug: "endereco-novo" }, loja.auth);
   assert.equal(troca.status, 200, JSON.stringify(troca.body));
   for (const tabela of ["tenant_contas", "owner_auth", "tipos_servico", "clientes", "solicitacoes", "orcamentos", "orcamento_itens", "uso_mensal", "uso_eventos"]) {
@@ -302,7 +304,9 @@ test("endereço: troca uma vez só, leva tudo junto, e não troca no plano pago"
     assert.equal(velho.n, 0, `${tabela} ficou no endereço antigo`);
   }
   const sols = sqlite.prepare("SELECT COUNT(*) as n FROM solicitacoes WHERE tenant_id = 'endereco-novo'").get() as { n: number };
-  assert.equal(sols.n, 1, "a solicitação solta do endereço novo devia sumir e a da empresa ficar");
+  assert.equal(sols.n, 1, "a solicitação da empresa devia ir junto");
+  const usoSolto = sqlite.prepare("SELECT COUNT(*) as n FROM uso_mensal WHERE tenant_id = 'endereco-novo' AND mes = '2026-01'").get() as { n: number };
+  assert.equal(usoSolto.n, 0, "o uso solto do endereço novo devia sumir");
   const novoAuth = { authorization: `Bearer ${troca.body.token}`, "x-facin-tenant": "endereco-novo" };
   assert.equal((await req("GET", "/api/owner/plano", undefined, novoAuth)).body.usados, 1);
   const segunda = await req("POST", "/api/auth/slug", { slug: "outro-endereco" }, novoAuth);
@@ -314,4 +318,206 @@ test("endereço: troca uma vez só, leva tudo junto, e não troca no plano pago"
   assert.equal(noPago.status, 403);
   const semToken = await req("POST", "/api/auth/slug", { slug: "sem-token" }, { "x-facin-tenant": paga.tenant });
   assert.equal(semToken.status, 401);
+});
+
+/* ---------- Rodada 2 (revisão independente) ---------- */
+
+/** Empresa antiga, de antes do cadastro: owner_auth e clientes, sem linha em `tenants`. */
+function empresaOrfa(sqlite: ReturnType<typeof setup>["sqlite"], slug: string) {
+  sqlite.prepare("INSERT INTO owner_auth (tenant_id, pin_hash, jwt_secret) VALUES (?, 'pbkdf2$x$y$z', ?)").run(slug, `segredo-da-${slug}`);
+  sqlite.prepare("INSERT INTO clientes (tenant_id, name, phone) VALUES (?, 'Cliente Antigo', '81900000001')").run(slug);
+}
+
+function contar(sqlite: ReturnType<typeof setup>["sqlite"], tabela: string, tenant: string): number {
+  return (sqlite.prepare(`SELECT COUNT(*) as n FROM ${tabela} WHERE tenant_id = ?`).get(tenant) as { n: number }).n;
+}
+
+test("A1: troca de endereço para o de uma empresa antiga (sem linha em tenants) dá 409 e não apaga nada", async () => {
+  const { req, sqlite } = setup();
+  empresaOrfa(sqlite, "hidro-antiga");
+  const atacante = await criarEmpresa(req, "Hidro Nova");
+  const troca = await req("POST", "/api/auth/slug", { slug: "hidro-antiga" }, atacante.auth);
+  assert.equal(troca.status, 409, JSON.stringify(troca.body));
+  assert.equal(troca.body.token, undefined);
+  assert.equal(contar(sqlite, "clientes", "hidro-antiga"), 1, "cliente da empresa antiga apagado");
+  const auth = sqlite.prepare("SELECT jwt_secret FROM owner_auth WHERE tenant_id = 'hidro-antiga'").get() as { jwt_secret: string };
+  assert.equal(auth.jwt_secret, "segredo-da-hidro-antiga", "o acesso da empresa antiga foi trocado");
+  // Qualquer dado no endereço (aqui só configurações) também ocupa.
+  sqlite.prepare("INSERT INTO configuracoes (tenant_id, nome) VALUES ('so-config', 'Alguém')").run();
+  assert.equal((await req("POST", "/api/auth/slug", { slug: "so-config" }, atacante.auth)).status, 409);
+  assert.equal(contar(sqlite, "configuracoes", "so-config"), 1);
+  // Plano pago sem empresa também não é solto.
+  sqlite.prepare("INSERT INTO tenant_plano (tenant_id, plano) VALUES ('pago-solto', 'pago')").run();
+  assert.equal((await req("POST", "/api/auth/slug", { slug: "pago-solto" }, atacante.auth)).status, 409);
+  // A empresa continua podendo trocar para um endereço livre.
+  assert.equal((await req("POST", "/api/auth/slug", { slug: "hidro-livre" }, atacante.auth)).status, 200);
+});
+
+test("A1: cadastro com o nome de uma empresa antiga não recebe o endereço nem o token dela", async () => {
+  const { req, sqlite } = setup();
+  empresaOrfa(sqlite, "hidro-antiga");
+  const novo = await criarEmpresa(req, "Hidro Antiga");
+  assert.notEqual(novo.tenant, "hidro-antiga");
+  // O token novo não abre a empresa antiga.
+  const cruzado = await req("GET", "/api/owner/clientes", undefined, { authorization: novo.auth.authorization, "x-facin-tenant": "hidro-antiga" });
+  assert.equal(cruzado.status, 401);
+  assert.equal(contar(sqlite, "clientes", "hidro-antiga"), 1);
+  assert.equal(contar(sqlite, "tenant_contas", "hidro-antiga"), 0);
+});
+
+test("A1: a migração cria a linha em tenants das empresas antigas (menos o piloto)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { sqlite } = setup();
+  empresaOrfa(sqlite, "hidro-antiga");
+  sqlite.prepare("INSERT INTO owner_auth (tenant_id, pin_hash, jwt_secret) VALUES ('default', '', 's')").run();
+  const sql = readFileSync(new URL("../../migrations/0002_seguranca.sql", import.meta.url), "utf-8");
+  for (const linha of sql.split("\n").filter((l) => l.startsWith("INSERT"))) sqlite.exec(linha);
+  assert.equal(contar(sqlite, "tenants", "hidro-antiga"), 1);
+  assert.equal(contar(sqlite, "tenants", "default"), 0);
+});
+
+test("B1: o endereço antigo fica reservado depois da troca", async () => {
+  const { req } = setup();
+  const loja = await criarEmpresa(req, "Hidro Reserva");
+  const troca = await req("POST", "/api/auth/slug", { slug: "hidro-reserva-nova" }, loja.auth);
+  assert.equal(troca.status, 200);
+  const outra = await criarEmpresa(req, "Hidro Reserva");
+  assert.notEqual(outra.tenant, loja.tenant, "outro cadastro pegou o endereço antigo");
+  const terceira = await criarEmpresa(req, "Hidro Terceira");
+  assert.equal((await req("POST", "/api/auth/slug", { slug: loja.tenant }, terceira.auth)).status, 409);
+});
+
+test("M5: a troca de endereço é uma transação: falhou no meio, nada muda", async () => {
+  const { req, sqlite } = setup();
+  const loja = await criarEmpresa(req, "Hidro Atomica");
+  const { tipo } = await primeiros(req, loja.tenant);
+  const p = await pedir(req, loja.tenant, tipo);
+  assert.equal(p.status, 201);
+  sqlite.exec("CREATE TRIGGER falha BEFORE UPDATE OF tenant_id ON visitas BEGIN SELECT RAISE(ABORT, 'falha no meio'); END;");
+  sqlite.prepare("INSERT INTO visitas (tenant_id, solicitacao_id, prestador_id, tipo, scheduled_date, start_time) VALUES (?, ?, 1, 'tecnica', '2030-01-01', '09:00')").run(loja.tenant, p.body.solicitacao.id);
+  const troca = await req("POST", "/api/auth/slug", { slug: "hidro-atomica-2" }, loja.auth);
+  assert.notEqual(troca.status, 200);
+  assert.equal(contar(sqlite, "tenants", loja.tenant), 1);
+  assert.equal(contar(sqlite, "solicitacoes", loja.tenant), 1);
+  assert.equal(contar(sqlite, "tenant_contas", loja.tenant), 1);
+  const t = sqlite.prepare("SELECT slug_trocado_em FROM tenants WHERE tenant_id = ?").get(loja.tenant) as { slug_trocado_em: string };
+  assert.equal(t.slug_trocado_em, "", "marcou como trocado sem trocar");
+});
+
+test("limite: 30 PINs errados ao mesmo tempo, no máximo 5 passam do limite", async () => {
+  const { req } = setup();
+  assert.equal((await req("POST", "/api/owner/setup", { pin: "2468" })).status, 200);
+  const respostas = await Promise.all(Array.from({ length: 30 }, (_, i) =>
+    req("POST", "/api/owner/login", { pin: "1111" }, { "cf-connecting-ip": `203.0.113.${i + 1}` })));
+  const passaram = respostas.filter((r) => r.status !== 429).length;
+  assert.ok(passaram <= 5, `${passaram} tentativas passaram`);
+});
+
+test("A2/B3: pedir serviço tem limite por IP; consultar e cancelar também", async () => {
+  const { req } = setup();
+  const loja = await criarEmpresa(req, "Hidro Limite");
+  const { tipo } = await primeiros(req, loja.tenant);
+  const ip = { "cf-connecting-ip": "198.18.0.1" };
+  const pedidos = [];
+  for (let i = 0; i < 11; i++) {
+    pedidos.push(await req("POST", `/api/public/solicitacoes?tenant=${loja.tenant}`, {
+      nome: "Cliente", telefone: `(81) 97000-00${String(i).padStart(2, "0")}`, tipo_servico_id: tipo,
+      endereco: "Rua A, 10, Centro", descricao_problema: "Vazamento na pia",
+    }, ip));
+  }
+  assert.equal(pedidos.filter((r) => r.status === 201).length, 10);
+  assert.equal(pedidos[10].status, 429);
+  // Outro IP segue pedindo: não há teto por empresa (um estranho travaria a loja).
+  assert.equal((await pedir(req, loja.tenant, tipo)).status, 201);
+
+  const consultas = [];
+  for (let i = 0; i < 11; i++) {
+    consultas.push(await req("GET", `/api/public/solicitacoes/SOL-${i + 1}?telefone=81911112222&tenant=${loja.tenant}`, undefined, { "cf-connecting-ip": "198.18.0.2" }));
+  }
+  assert.equal(consultas.filter((r) => r.status === 404).length, 10);
+  assert.equal(consultas[10].status, 429);
+  const cancelar = await req("POST", `/api/public/solicitacoes/SOL-1/cancelar?tenant=${loja.tenant}`, { telefone: "81970000000" }, { "cf-connecting-ip": "198.18.0.2" });
+  assert.equal(cancelar.status, 429);
+});
+
+test("B3: rota pública de empresa que não existe dá 404 e não grava nada", async () => {
+  const { req, sqlite } = setup();
+  for (const path of ["/api/public/loja", "/api/public/tipos-servico", "/api/public/solicitacoes/SOL-1?telefone=81911112222"]) {
+    assert.equal((await req("GET", `${path}${path.includes("?") ? "&" : "?"}tenant=nao-existe`)).status, 404, path);
+  }
+  const p = await req("POST", "/api/public/solicitacoes?tenant=nao-existe", {
+    nome: "X", telefone: "(81) 97000-0000", tipo_servico_id: 1, endereco: "Rua A, 10", descricao_problema: "Vazou tudo",
+  });
+  assert.equal(p.status, 404);
+  for (const tabela of ["clientes", "solicitacoes", "tenant_plano", "uso_mensal", "configuracoes"]) {
+    assert.equal(contar(sqlite, tabela, "nao-existe"), 0, tabela);
+  }
+  const tentativas = sqlite.prepare("SELECT COUNT(*) as n FROM tentativas_login WHERE chave LIKE 'pub:nao-existe:%'").get() as { n: number };
+  assert.equal(tentativas.n, 0);
+  // O piloto continua aberto.
+  assert.equal((await req("GET", "/api/public/loja")).status, 200);
+});
+
+test("M1: pedido público com o telefone de um cliente não troca o nome nem o endereço dele", async () => {
+  const { req, sqlite } = setup();
+  const loja = await criarEmpresa(req, "Hidro Cadastro");
+  const { tipo } = await primeiros(req, loja.tenant);
+  assert.equal((await pedir(req, loja.tenant, tipo, { nome: "Ana Verdadeira", telefone: "(81) 93333-2222", endereco: "Rua Certa, 1" })).status, 201);
+  const ataque = await pedir(req, loja.tenant, tipo, { nome: "Outra Pessoa", telefone: "(81) 93333-2222", endereco: "Rua Errada, 999", email: "x@x.com" });
+  assert.equal(ataque.status, 201);
+  const cliente = sqlite.prepare("SELECT name, endereco_padrao, email FROM clientes WHERE tenant_id = ? AND phone = '81933332222'").get(loja.tenant) as Record<string, string>;
+  assert.equal(cliente.name, "Ana Verdadeira");
+  assert.equal(cliente.endereco_padrao, "Rua Certa, 1");
+  assert.equal(cliente.email, "");
+  // O pedido guarda o endereço dele e avisa o dono do nome diferente.
+  const sol = sqlite.prepare("SELECT endereco, observacoes FROM solicitacoes WHERE tenant_id = ? AND identifier = ?").get(loja.tenant, ataque.body.identifier) as Record<string, string>;
+  assert.equal(sol.endereco, "Rua Errada, 999");
+  assert.match(sol.observacoes, /Outra Pessoa/);
+  // Pelo painel, o dono atualiza o cadastro.
+  const painel = await req("POST", "/api/owner/solicitacoes", {
+    nome: "Ana Atualizada", telefone: "(81) 93333-2222", tipo_servico_id: tipo, endereco: "Rua Nova, 2", descricao_problema: "Pia entupida",
+  }, loja.auth);
+  assert.equal(painel.status, 201, JSON.stringify(painel.body));
+  const depois = sqlite.prepare("SELECT name FROM clientes WHERE tenant_id = ? AND phone = '81933332222'").get(loja.tenant) as { name: string };
+  assert.equal(depois.name, "Ana Atualizada");
+});
+
+test("M2: Google não entra nem liga numa conta de e-mail com senha; conta antiga sem senha liga", async (t) => {
+  const original = globalThis.fetch;
+  let sub = "sub-da-vitima";
+  let email = "";
+  globalThis.fetch = (async () => new Response(JSON.stringify({
+    aud: "cliente.apps.googleusercontent.com", iss: "https://accounts.google.com", sub, email,
+    email_verified: "true", exp: String(Math.floor(Date.now() / 1000) + 3600), name: "Vítima",
+  }), { status: 200 })) as typeof fetch;
+  t.after(() => { globalThis.fetch = original; });
+  const { req, sqlite } = setup({ GOOGLE_CLIENT_ID: "cliente.apps.googleusercontent.com" });
+  // Atacante cadastra o e-mail da vítima com a senha dele.
+  const atacante = await criarEmpresa(req, "Hidro Armadilha");
+  email = atacante.email;
+  const r = await req("POST", "/api/auth/google", { id_token: "token-do-google" });
+  assert.equal(r.status, 409, JSON.stringify(r.body));
+  assert.equal(r.body.token, undefined);
+  const conta = sqlite.prepare("SELECT google_sub FROM tenant_contas WHERE email = ?").get(email) as { google_sub: string };
+  assert.equal(conta.google_sub, "", "o Google da vítima foi ligado à conta do atacante");
+  // Conta antiga sem senha e sem Google (Cloudflare Access): o Google liga e entra.
+  sqlite.prepare("INSERT INTO tenants (tenant_id, nome) VALUES ('hidro-access', 'Access')").run();
+  sqlite.prepare("INSERT INTO tenant_contas (tenant_id, email, nome, senha_hash, google_sub) VALUES ('hidro-access', 'dono@access.com', 'Dono', '', '')").run();
+  email = "dono@access.com";
+  sub = "sub-do-dono";
+  const antigo = await req("POST", "/api/auth/google", { id_token: "token-do-google" });
+  assert.equal(antigo.status, 200, JSON.stringify(antigo.body));
+  assert.equal(antigo.body.tenant, "hidro-access");
+  // Depois disso entra pelo sub.
+  const deNovo = await req("POST", "/api/auth/google", { id_token: "token-do-google" });
+  assert.equal(deNovo.body.tenant, "hidro-access");
+});
+
+test("B7: cadastro do painel com objeto no corpo dá 400, não 500", async () => {
+  const { req } = setup();
+  const loja = await criarEmpresa(req, "Hidro Corpo");
+  assert.equal((await req("POST", "/api/owner/clientes", { name: { a: 1 }, phone: "81900000000" }, loja.auth)).status, 400);
+  const novo = await req("POST", "/api/owner/clientes", { name: "Zé", phone: "81900000000" }, loja.auth);
+  assert.equal(novo.status, 201);
+  assert.equal((await req("PUT", `/api/owner/clientes/${novo.body.id}`, { name: ["x"] }, loja.auth)).status, 400);
 });

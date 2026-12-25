@@ -4,14 +4,15 @@
  *
  * O PIN (setup/login/status) é público por necessidade; o resto passa
  * pela guarda do index.ts e exige o token do dono do próprio tenant.
- * O login por PIN tem limite de tentativas por tenant e por IP.
+ * O login por PIN tem limite de tentativas por tenant e por IP, contado
+ * antes de conferir e crescente a cada bloqueio.
  */
 import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
 import { requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, ownerHasPin, criarPinDaConta } from "../lib/auth.ts";
 import {
-  LIMITE_CONTA, LIMITE_IP, ipDoPedido, segundosBloqueado, registrarTentativa,
+  LIMITE_CONTA, LIMITE_IP, ipDoPedido, tentar,
   limparTentativas, mensagemBloqueio as mensagemBloqueioLogin,
 } from "../core/limite.ts";
 import { getSettings, nomeDaLoja } from "../lib/settings.ts";
@@ -75,16 +76,14 @@ ownerRoutes.post("/api/owner/setup", async (c) => {
 ownerRoutes.post("/api/owner/login", async (c) => {
   const tenant = tenantId(c);
   const body = await c.req.json().catch(() => null) as { pin?: string } | null;
-  const chaves = [`pin:${tenant}`, `ip:${ipDoPedido(c)}`];
-  const espera = await segundosBloqueado(chaves);
+  // Conta a tentativa ANTES de conferir o PIN: uma rajada em paralelo não
+  // passa do limite. Cada bloqueio seguido dobra (core/limite.ts).
+  const chavePin = `pin:${tenant}`;
+  const espera = await tentar([[chavePin, LIMITE_CONTA], [`ip:${ipDoPedido(c)}`, LIMITE_IP]]);
   if (espera > 0) return c.json({ error: mensagemBloqueioLogin(espera) }, 429);
   const result = await loginOwnerPin(c, tenant, String(body?.pin ?? ""));
-  if (!result.ok) {
-    await registrarTentativa(chaves[0], LIMITE_CONTA);
-    await registrarTentativa(chaves[1], LIMITE_IP);
-    return c.json({ error: result.error }, 401);
-  }
-  await limparTentativas(chaves[0]);
+  if (!result.ok) return c.json({ error: result.error }, 401);
+  await limparTentativas(chavePin);
   return c.json({ ok: true, token: result.token, tenant });
 });
 
@@ -353,6 +352,18 @@ ownerRoutes.post("/api/owner/visitas/:id/cancelar", async (c) => {
 
 /* ---------- Cadastros ---------- */
 
+/** Só texto, número, sim/não ou vazio: um objeto no corpo dava 500 no banco. */
+function valoresSimples(body: Record<string, unknown>, cols: string[]): boolean {
+  return cols.every((col) => {
+    const v = body[col];
+    return v === undefined || v === null || ["string", "number", "boolean"].includes(typeof v);
+  });
+}
+
+function simples(v: unknown): unknown {
+  return typeof v === "boolean" ? (v ? 1 : 0) : v;
+}
+
 function crud(table: string, cols: string[], required: string[], defaults: Record<string, unknown> = {}) {
   const r = new Hono();
   r.get("/", async (c) => {
@@ -372,7 +383,8 @@ function crud(table: string, cols: string[], required: string[], defaults: Recor
         return c.json({ error: `Informe ${col}.` }, 400);
       }
     }
-    const values = cols.map((col) => body[col] ?? defaults[col] ?? null);
+    if (!valoresSimples(body, cols)) return c.json({ error: "Dados inválidos." }, 400);
+    const values = cols.map((col) => simples(body[col] ?? defaults[col] ?? null));
     const res = await run(
       `INSERT INTO ${table} (tenant_id, ${cols.join(", ")}) VALUES (?, ${cols.map(() => "?").join(", ")})`,
       [tenant, ...values],
@@ -384,9 +396,10 @@ function crud(table: string, cols: string[], required: string[], defaults: Recor
     const tenant = tenantId(c);
     const body = await c.req.json().catch(() => null) as Record<string, unknown> | null;
     if (!body) return c.json({ error: "Dados inválidos." }, 400);
+    if (!valoresSimples(body, cols)) return c.json({ error: "Dados inválidos." }, 400);
     const sets = cols.filter((col) => body[col] !== undefined).map((col) => `${col} = ?`);
     if (sets.length === 0) return c.json({ error: "Nada para atualizar." }, 400);
-    const values = cols.filter((col) => body[col] !== undefined).map((col) => body[col]);
+    const values = cols.filter((col) => body[col] !== undefined).map((col) => simples(body[col]));
     await run(
       `UPDATE ${table} SET ${sets.join(", ")}, updated_at = datetime('now') WHERE id = ? AND tenant_id = ?`,
       [...values, Number(c.req.param("id")), tenant],
