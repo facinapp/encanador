@@ -8,14 +8,19 @@
  *
  * O encanador vai à casa do cliente: nenhuma rota pública devolve
  * endereço, descrição do problema, valores, Pix, nome ou telefone de
- * cliente. Consultar ou cancelar exige o número do pedido (SOL-N) E o
- * telefone; não existe lista de pedidos só pelo telefone. A resposta é só
- * número, tipo de serviço, status e data.
+ * cliente. Consultar ou cancelar exige o código do pedido E o telefone;
+ * não existe lista de pedidos só pelo telefone. A resposta é só número,
+ * tipo de serviço, status e data.
  *
- * Limites (core/limite.ts): pedir serviço, 10 por hora por IP e empresa
- * (sem teto por empresa, que deixaria um estranho travar a loja); consultar
- * e cancelar, 10 a cada 15 min por IP. Empresa que não existe: 404, antes
- * de ler plano ou configurações.
+ * O código público tem sufixo aleatório (`SOL-123-K7Q2MX`, lib/identifiers.ts):
+ * saber o próprio código não leva ao do vizinho. Código antigo (`SOL-123`)
+ * não abre nada aqui: o cliente fala com a empresa, que o vê no painel.
+ *
+ * Limites (core/limite.ts): pedir serviço, LIMITE_PUBLICO por IP e empresa,
+ * contado só depois de o formulário estar certo (sem teto por empresa, que
+ * deixaria um estranho travar a loja); consultar e cancelar, LIMITE_CONSULTA
+ * por IP e empresa. Empresa que não existe (ou endereço antigo de quem
+ * trocou): 404, antes de ler plano ou configurações.
  */
 import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
@@ -26,12 +31,13 @@ import {
   getSolicitacaoByIdentifier, canTransition, setStatus, statusLabel,
   type SolicitacaoRow,
 } from "../lib/solicitacoes.ts";
-import { digitsOnly, isValidPhoneBR } from "../../shared/format.ts";
+import { telefoneBR, isValidPhoneBR } from "../../shared/format.ts";
+import { CODIGO_PUBLICO_RE, normalizarCodigo } from "../lib/identifiers.ts";
 import { ensureSeeded } from "../seed.ts";
 import { getPlano } from "../lib/plano.ts";
 import { PLANO_CONFIG } from "../lib/plano-config.ts";
 import { tenantExiste } from "../lib/slug.ts";
-import { LIMITE_PUBLICO, LIMITE_CONSULTA, ipDoPedido, tentar, devolverTentativa, mensagemBloqueio } from "../core/limite.ts";
+import { LIMITE_PUBLICO, LIMITE_CONSULTA, ipDoPedido, tentar, mensagemBloqueio } from "../core/limite.ts";
 
 export const publicRoutes = new Hono();
 
@@ -42,9 +48,24 @@ publicRoutes.use("/api/public/*", async (c, next) => {
   await next();
 });
 
-/** Conta a consulta/cancelamento deste IP; devolve os segundos de espera (0 = pode). */
-function esperaConsulta(c: Parameters<typeof ipDoPedido>[0]): Promise<number> {
-  return tentar([[`consulta:${ipDoPedido(c)}`, LIMITE_CONSULTA]]);
+/** Conta a consulta/cancelamento deste IP nesta empresa; devolve os segundos de espera (0 = pode). */
+function esperaConsulta(c: Parameters<typeof ipDoPedido>[0], tenant: string): Promise<number> {
+  return tentar([[`consulta:${tenant}:${ipDoPedido(c)}`, LIMITE_CONSULTA]]);
+}
+
+const CODIGO_ANTIGO =
+  "Este número de pedido é do formato antigo e não pode ser consultado aqui. Fale com a empresa pelo WhatsApp.";
+const CODIGO_INVALIDO = "Informe o código do pedido como aparece na confirmação (ex.: SOL-12-K7Q2MX).";
+
+/** Código e telefone de uma consulta/cancelamento; `erro` quando não dá nem para procurar. */
+function lerConsulta(identifierBruto: string, telefoneBruto: string): { identifier: string; telefone: string; erro?: string } {
+  const identifier = normalizarCodigo(identifierBruto);
+  const telefone = telefoneBR(telefoneBruto);
+  if (!isValidPhoneBR(telefone)) return { identifier, telefone, erro: "Informe o telefone com DDD." };
+  if (!CODIGO_PUBLICO_RE.test(identifier)) {
+    return { identifier, telefone, erro: /^[A-Z]{2,8}-\d{1,12}$/.test(identifier) ? CODIGO_ANTIGO : CODIGO_INVALIDO };
+  }
+  return { identifier, telefone };
 }
 
 async function nomePublico(tenant: string, c: { env?: Record<string, unknown> }): Promise<string> {
@@ -111,16 +132,11 @@ publicRoutes.post("/api/public/solicitacoes", async (c) => {
   await ensureSeeded();
   const tenant = tenantId(c);
   const chave = `pub:${tenant}:${ipDoPedido(c)}`;
-  const espera = await tentar([[chave, LIMITE_PUBLICO]]);
-  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const body = await c.req.json().catch(() => null) as {
     nome?: string; telefone?: string; email?: string;
     tipo_servico_id?: number; endereco?: string; descricao_problema?: string;
   } | null;
-  if (!body) {
-    await devolverTentativa(chave);
-    return c.json({ error: "Dados inválidos." }, 400);
-  }
+  if (!body) return c.json({ error: "Dados inválidos." }, 400);
   const result = await createSolicitacao({
     tenant,
     nome: body.nome ?? "",
@@ -130,12 +146,13 @@ publicRoutes.post("/api/public/solicitacoes", async (c) => {
     endereco: body.endereco ?? "",
     descricaoProblema: body.descricao_problema ?? "",
     origem: "solicitacao_publica",
+    // Conta só o pedido que passou na validação: erro de formulário não gasta o limite.
+    antesDeGravar: async () => {
+      const espera = await tentar([[chave, LIMITE_PUBLICO]]);
+      return espera > 0 ? mensagemBloqueio(espera) : null;
+    },
   });
-  if (!result.ok) {
-    // Formulário com erro não criou nada: não gasta o limite de quem digitou errado.
-    await devolverTentativa(chave);
-    return c.json({ error: result.error }, 400);
-  }
+  if (!result.ok) return c.json({ error: result.error }, result.status ?? 400);
   const solicitacao = await getSolicitacaoByIdentifier(tenant, result.identifier!);
   return c.json({
     ok: true,
@@ -147,14 +164,13 @@ publicRoutes.post("/api/public/solicitacoes", async (c) => {
 publicRoutes.get("/api/public/solicitacoes/:identifier", async (c) => {
   await ensureSeeded();
   const tenant = tenantId(c);
-  const identifier = String(c.req.param("identifier") ?? "").trim().toUpperCase();
-  const telefone = digitsOnly(c.req.query("telefone") ?? "");
-  if (!isValidPhoneBR(telefone)) return c.json({ error: "Informe o telefone com DDD." }, 400);
-  const espera = await esperaConsulta(c);
+  const { identifier, telefone, erro } = lerConsulta(c.req.param("identifier") ?? "", c.req.query("telefone") ?? "");
+  if (erro) return c.json({ error: erro }, 400);
+  const espera = await esperaConsulta(c, tenant);
   if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const solicitacao = await getSolicitacaoByIdentifier(tenant, identifier);
   if (!solicitacao) return c.json({ error: "Solicitação não encontrada." }, 404);
-  if (digitsOnly(solicitacao.cliente_phone) !== telefone) {
+  if (telefoneBR(solicitacao.cliente_phone) !== telefone) {
     return c.json({ error: "Solicitação não encontrada." }, 404);
   }
   return c.json({ solicitacao: solicitacaoPublica(solicitacao) });
@@ -163,14 +179,13 @@ publicRoutes.get("/api/public/solicitacoes/:identifier", async (c) => {
 publicRoutes.post("/api/public/solicitacoes/:identifier/cancelar", async (c) => {
   await ensureSeeded();
   const tenant = tenantId(c);
-  const identifier = String(c.req.param("identifier") ?? "").trim().toUpperCase();
   const body = await c.req.json().catch(() => null) as { telefone?: string } | null;
-  const telefone = digitsOnly(body?.telefone ?? c.req.query("telefone") ?? "");
-  if (!isValidPhoneBR(telefone)) return c.json({ error: "Informe o telefone com DDD." }, 400);
-  const espera = await esperaConsulta(c);
+  const { identifier, telefone, erro } = lerConsulta(c.req.param("identifier") ?? "", body?.telefone ?? c.req.query("telefone") ?? "");
+  if (erro) return c.json({ error: erro }, 400);
+  const espera = await esperaConsulta(c, tenant);
   if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const solicitacao = await getSolicitacaoByIdentifier(tenant, identifier);
-  if (!solicitacao || digitsOnly(solicitacao.cliente_phone) !== telefone) {
+  if (!solicitacao || telefoneBR(solicitacao.cliente_phone) !== telefone) {
     return c.json({ error: "Solicitação não encontrada." }, 404);
   }
   if (solicitacao.status === "cancelada") {

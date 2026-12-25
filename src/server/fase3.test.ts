@@ -82,9 +82,9 @@ test("fase3: trocar o slug move o tenant sem perder os dados", async () => {
   }, { ...auth(token), "x-facin-tenant": tenant });
   assert.equal(slug.res.status, 200);
   assert.equal(slug.body.tenant, "hidro-norte");
-  const minha = await req("/api/public/solicitacoes/SOL-1?telefone=(81) 99999-1111&tenant=hidro-norte");
+  const minha = await req(`/api/public/solicitacoes/${booked.body.identifier}?telefone=(81) 99999-1111&tenant=hidro-norte`);
   assert.equal(minha.res.status, 200, JSON.stringify(minha.body));
-  assert.equal(minha.body.solicitacao.identifier, "SOL-1");
+  assert.equal(minha.body.solicitacao.identifier, booked.body.identifier);
   const stale = await req("/api/auth/slug", {
     method: "POST",
     body: JSON.stringify({ slug: "default" }),

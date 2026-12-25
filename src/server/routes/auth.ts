@@ -28,9 +28,9 @@
  * tenant. Não há segredo derivado do e-mail.
  */
 import { Hono } from "hono";
-import { get, run } from "../db.ts";
+import { get, lote, run } from "../db.ts";
 import { tenantId, slugifyTenant, isValidTenantSlug } from "../lib/tenancy.ts";
-import { signOwnerToken, hashPin, verifyPin, hashLegado } from "../core/cripto.ts";
+import { signOwnerToken, hashPin, verifyPin, hashLegado, generateJwtSecret } from "../core/cripto.ts";
 import { verificarIdTokenGoogle } from "../core/google.ts";
 import {
   LIMITE_CONTA, LIMITE_IP, LIMITE_CADASTRO, ipDoPedido, tentar,
@@ -40,7 +40,7 @@ import { ensureOwnerAuthSecret, requireOwner } from "../lib/auth.ts";
 import { getPlano } from "../lib/plano.ts";
 import { sincronizarPlano } from "../lib/thelinkpays.ts";
 import { slugEmUso, moverTenant } from "../lib/slug.ts";
-import { seedTenant } from "../seed.ts";
+import { instrucoesDoSeed } from "../seed.ts";
 import { getSettings, nomeDaLoja } from "../lib/settings.ts";
 
 export const authRoutes = new Hono();
@@ -52,27 +52,46 @@ async function issueToken(tenant: string): Promise<string> {
   return signOwnerToken(secret, tenant, 24 * 60 * 60);
 }
 
-/** Cria a empresa num endereço livre. Quem chama já conferiu que o e-mail não tem conta. */
+/** O e-mail já tem conta (outro cadastro ganhou a corrida). */
+class EmailEmUso extends Error {}
+
+/**
+ * Cria a empresa num endereço livre: tenant, conta, owner_auth e o seed num
+ * lote só (uma transação, e poucas idas ao D1). Quem chama já conferiu que o
+ * e-mail não tem conta; se outro cadastro com o mesmo e-mail chegar junto, o
+ * lote inteiro volta (nada de linha `tenants` solta) e sobe `EmailEmUso`.
+ * Dois cadastros com o mesmo nome ao mesmo tempo: o que perdeu tenta o
+ * próximo endereço.
+ */
 async function criarTenantParaEmail(
-  email: string, nomeEstudio: string, googleSub?: string,
+  email: string, nomeEstudio: string, senhaHash: string, googleSub?: string,
 ): Promise<string> {
   let slug = slugifyTenant(nomeEstudio) || slugifyTenant(email.split("@")[0]);
   if (!isValidTenantSlug(slug)) slug = `empresa-${Date.now().toString(36)}`;
-  let candidate = slug;
   let n = 2;
-  while (await slugEmUso(candidate)) {
-    candidate = `${slug}-${n++}`;
+  let candidate = slug;
+  for (let rodada = 0; rodada < 4; rodada++) {
+    while (await slugEmUso(candidate)) candidate = `${slug}-${n++}`;
+    try {
+      // Sem OR IGNORE nas três primeiras: se o endereço ou o e-mail foi pego
+      // no meio, o lote falha inteiro em vez de entrar na empresa de outro.
+      await lote([
+        { sql: "INSERT INTO tenants (tenant_id, nome, whatsapp) VALUES (?, ?, '')", params: [candidate, nomeEstudio] },
+        {
+          sql: "INSERT INTO tenant_contas (tenant_id, email, nome, senha_hash, google_sub) VALUES (?, ?, ?, ?, ?)",
+          params: [candidate, email, nomeEstudio, senhaHash, googleSub ?? ""],
+        },
+        { sql: "INSERT INTO owner_auth (tenant_id, pin_hash, jwt_secret) VALUES (?, '', ?)", params: [candidate, generateJwtSecret()] },
+        ...instrucoesDoSeed(candidate, nomeEstudio),
+      ]);
+      return candidate;
+    } catch (err) {
+      if (await get("SELECT 1 as ok FROM tenant_contas WHERE email = ?", [email])) throw new EmailEmUso();
+      console.error("cadastro: endereço pego no meio, tentando o próximo", (err as Error).message);
+      candidate = `${slug}-${n++}`;
+    }
   }
-  // Sem OR IGNORE: dois cadastros ao mesmo tempo no mesmo endereço, o
-  // segundo falha aqui em vez de entrar na empresa do primeiro.
-  await run("INSERT INTO tenants (tenant_id, nome, whatsapp) VALUES (?, ?, '')", [candidate, nomeEstudio]);
-  await run(
-    "INSERT INTO tenant_contas (tenant_id, email, nome, senha_hash, google_sub) VALUES (?, ?, ?, '', ?)",
-    [candidate, email, nomeEstudio, googleSub ?? ""],
-  );
-  await seedTenant(candidate);
-  await ensureOwnerAuthSecret(candidate);
-  return candidate;
+  throw new Error("Não consegui reservar um endereço para a empresa.");
 }
 
 authRoutes.post("/api/auth/cadastro", async (c) => {
@@ -91,9 +110,13 @@ authRoutes.post("/api/auth/cadastro", async (c) => {
     "SELECT email FROM tenant_contas WHERE email = ?", [email],
   );
   if (dupe) return c.json({ error: "Este e-mail já tem conta." }, 409);
-  const tenant = await criarTenantParaEmail(email, nomeEstudio);
-  const senhaHash = await hashPin(senha);
-  await run("UPDATE tenant_contas SET senha_hash = ? WHERE email = ?", [senhaHash, email]);
+  let tenant: string;
+  try {
+    tenant = await criarTenantParaEmail(email, nomeEstudio, await hashPin(senha));
+  } catch (err) {
+    if (err instanceof EmailEmUso) return c.json({ error: "Este e-mail já tem conta." }, 409);
+    throw err;
+  }
   const token = await issueToken(tenant);
   return c.json({ ok: true, token, tenant }, 201);
 });
@@ -126,12 +149,22 @@ authRoutes.post("/api/auth/google", async (c) => {
     return c.json({ error: "O login com Google ainda não foi configurado — entre com e-mail e senha." }, 503);
   }
   const body = await c.req.json().catch(() => null) as { id_token?: string; nome_estudio?: string; nome_empresa?: string } | null;
+  // Conta antes de chamar o Google: cada POST anônimo viraria um fetch ao
+  // tokeninfo sem limite.
+  const esperaIp = await tentar([[`ip:${ipDoPedido(c)}`, LIMITE_IP]]);
+  if (esperaIp > 0) return c.json({ error: mensagemBloqueio(esperaIp) }, 429);
   const claims = await verificarIdTokenGoogle(clientId, String(body?.id_token ?? ""));
   if (!claims) return c.json({ error: "Não consegui confirmar sua conta Google — tente de novo." }, 401);
-  const porSub = await get<{ tenant_id: string }>(
-    "SELECT tenant_id FROM tenant_contas WHERE google_sub = ? AND google_sub <> ''", [claims.sub],
+  const porSub = await get<{ tenant_id: string; email: string }>(
+    "SELECT tenant_id, email FROM tenant_contas WHERE google_sub = ? AND google_sub <> ''", [claims.sub],
   );
   if (porSub) {
+    // O código antigo gravava o google_sub de um token sem assinatura em
+    // qualquer conta: um id "plantado" pelo atacante na conta da vítima.
+    // Só entra se o e-mail confirmado pelo Google é o e-mail da conta.
+    if (porSub.email.trim().toLowerCase() !== claims.email.trim().toLowerCase()) {
+      return c.json({ error: "Esta conta Google não é a desta empresa. Entre com e-mail e senha ou fale com o suporte." }, 409);
+    }
     const token = await issueToken(porSub.tenant_id);
     return c.json({ ok: true, token, tenant: porSub.tenant_id });
   }
@@ -158,7 +191,13 @@ authRoutes.post("/api/auth/google", async (c) => {
   const espera = await tentar([[`comecar:${ipDoPedido(c)}`, LIMITE_CADASTRO]]);
   if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const nomeEstudio = String(body?.nome_empresa ?? body?.nome_estudio ?? claims.nome ?? "").trim() || "Minha empresa";
-  const tenant = await criarTenantParaEmail(claims.email, nomeEstudio, claims.sub);
+  let tenant: string;
+  try {
+    tenant = await criarTenantParaEmail(claims.email, nomeEstudio, "", claims.sub);
+  } catch (err) {
+    if (err instanceof EmailEmUso) return c.json({ error: "Este e-mail já tem conta. Entre com e-mail e senha." }, 409);
+    throw err;
+  }
   const token = await issueToken(tenant);
   return c.json({ ok: true, token, tenant, created: true }, 201);
 });
@@ -188,7 +227,12 @@ authRoutes.post("/api/auth/slug", async (c) => {
   if (!atual || atual.slug_trocado_em) {
     return c.json({ error: "O endereço já foi trocado uma vez. Para trocar de novo, fale com o suporte." }, 403);
   }
-  await sincronizarPlano(tenant);
+  const sync = await sincronizarPlano(tenant);
+  // thelinkpays ligado e fora do ar: não dá para saber se já é pago. Trocar
+  // agora deixaria a assinatura no endereço antigo.
+  if (sync.ligado && !sync.respondeu) {
+    return c.json({ error: "Não consegui conferir o plano agora. Tente de novo em alguns minutos." }, 503);
+  }
   if ((await getPlano(tenant)).plano === "pago") {
     return c.json({ error: "Com o plano pago ativo, a troca de endereço é feita pelo suporte." }, 403);
   }
@@ -196,9 +240,11 @@ authRoutes.post("/api/auth/slug", async (c) => {
   try {
     await moverTenant(tenant, slug);
   } catch (err) {
-    // Outro pedido pegou o endereço no meio: a transação voltou inteira.
+    // A transação voltou inteira. Se outro pedido pegou o endereço no meio,
+    // 409; qualquer outra falha é erro nosso, e o dono precisa saber.
     console.error("troca de endereço falhou", (err as Error).message);
-    return c.json({ error: "Este endereço já está em uso." }, 409);
+    if (await slugEmUso(slug)) return c.json({ error: "Este endereço já está em uso." }, 409);
+    return c.json({ error: "Não consegui trocar o endereço agora. Nada mudou; tente de novo." }, 500);
   }
   const token = await issueToken(slug);
   return c.json({ ok: true, tenant: slug, token });

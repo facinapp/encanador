@@ -33,23 +33,27 @@ export async function tenantExiste(tenant: string): Promise<boolean> {
   return !!row;
 }
 
-/** O endereço tem dono, dado, ou já foi de alguém? */
+/**
+ * O endereço tem dono, dado, ou já foi de alguém? Uma consulta só ao D1
+ * (UNION ALL de todas as tabelas): o cadastro e a troca chamam isto por
+ * endereço testado, e o plano Free do Workers só deixa 50 consultas por pedido.
+ */
 export async function slugEmUso(slug: string): Promise<boolean> {
   if (slug === DEFAULT_TENANT) return true;
-  const t = await get<{ ok: number }>(
-    "SELECT 1 as ok FROM tenants WHERE tenant_id = ? OR slug_anterior = ? LIMIT 1", [slug, slug],
-  );
-  if (t) return true;
+  const partes = ["SELECT 1 FROM tenants WHERE tenant_id = ? OR slug_anterior = ?"];
+  const params: unknown[] = [slug, slug];
   for (const tabela of TABELAS_DO_TENANT) {
     if (TABELAS_SOLTAS.includes(tabela)) continue;
-    const r = await get<{ ok: number }>(`SELECT 1 as ok FROM ${tabela} WHERE tenant_id = ? LIMIT 1`, [slug]);
-    if (r) return true;
+    partes.push(`SELECT 1 FROM ${tabela} WHERE tenant_id = ?`);
+    params.push(slug);
   }
   // Plano pago num endereço sem empresa não é "solto": é de alguém.
-  const pago = await get<{ ok: number }>(
-    "SELECT 1 as ok FROM tenant_plano WHERE tenant_id = ? AND plano <> 'gratis' LIMIT 1", [slug],
+  partes.push("SELECT 1 FROM tenant_plano WHERE tenant_id = ? AND plano <> 'gratis'");
+  params.push(slug);
+  const r = await get<{ ok: number }>(
+    `SELECT EXISTS (${partes.join(" UNION ALL ")}) as ok`, params,
   );
-  return !!pago;
+  return Number(r?.ok ?? 0) === 1;
 }
 
 /**

@@ -55,6 +55,8 @@ export async function planoThelinkpays(tenant: string): Promise<ThelinkpaysPlan 
 
 export interface SincronizacaoPlano {
   ligado: boolean;
+  /** O thelinkpays respondeu agora? false quando desligado ou fora do ar. */
+  respondeu: boolean;
   /** Plano local depois da sincronização. */
   plano: "gratis" | "pago";
   /** De onde veio o plano local ('manual', 'thelinkpays'...). */
@@ -100,6 +102,7 @@ export async function sincronizarPlano(tenant: string, atualizar = false): Promi
   } catch { /* tabela ainda não criada: grátis */ }
   return {
     ligado: thelinkpaysLigado(),
+    respondeu: remoto !== null,
     plano: local.plano === "pago" ? "pago" : "gratis",
     origem: local.origem,
   };

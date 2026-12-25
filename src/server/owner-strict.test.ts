@@ -109,7 +109,7 @@ test("owner-strict: token de sessão por PIN → 200 com Access configurado", as
   assert.equal(cad.res.status, 201);
   const setupPin = await req("/api/owner/setup", {
     method: "POST",
-    body: JSON.stringify({ pin: "4321" }),
+    body: JSON.stringify({ pin: "432100" }),
   }, {
     authorization: `Bearer ${cad.body.token}`,
     "x-facin-tenant": cad.body.tenant,
@@ -118,7 +118,7 @@ test("owner-strict: token de sessão por PIN → 200 com Access configurado", as
 
   const pinLogin = await req("/api/owner/login", {
     method: "POST",
-    body: JSON.stringify({ pin: "4321" }),
+    body: JSON.stringify({ pin: "432100" }),
   }, { "x-facin-tenant": cad.body.tenant });
   assert.equal(pinLogin.res.status, 200, JSON.stringify(pinLogin.body));
   assert.ok(pinLogin.body.token);

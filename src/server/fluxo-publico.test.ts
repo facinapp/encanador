@@ -71,7 +71,7 @@ test("fluxo público: slug lista só itens do tenant e confirmação valida o ti
     }),
   });
   assert.equal(ok.res.status, 201);
-  assert.equal(ok.body.identifier, "SOL-1");
+  assert.match(ok.body.identifier, /^SOL-1-[0-9A-HJKMNP-TV-Z]{6}$/);
 });
 
 test("fluxo público: cliente vê e cancela a própria solicitação do tenant", async () => {

@@ -15,10 +15,14 @@ function proximoDiaUtil(dias = 1): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+// Segredo do suporte nos testes: o primeiro PIN do piloto só sai com ele.
+const SUPORTE = "suporte-segredo-de-teste-123";
+const COM_SUPORTE = { "x-facin-suporte": SUPORTE };
+
 function setup(envExtra: Record<string, unknown> = {}) {
   const { db, sqlite } = makeTestDb();
   const app = createApp();
-  const env = { DB: db as never, ...envExtra };
+  const env = { DB: db as never, FACIN_SUPORTE_TOKEN: SUPORTE, ...envExtra };
   const req = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
     const res = await app.request(path, {
       method,
@@ -85,22 +89,25 @@ test("google: token forjado com o e-mail da dona não entra; sem GOOGLE_CLIENT_I
 
 test("setup: PIN de outra empresa dá 404; empresa cadastrada sem token não ganha PIN", async () => {
   const { req, sqlite } = setup();
-  const naoExiste = await req("POST", "/api/owner/setup", { pin: "1234" }, { "x-facin-tenant": "empresa-alheia" });
+  const naoExiste = await req("POST", "/api/owner/setup", { pin: "123456" }, { "x-facin-tenant": "empresa-alheia", ...COM_SUPORTE });
   assert.equal(naoExiste.status, 404);
   const vitima = await criarEmpresa(req, "Encanador Alvo");
-  const ataque = await req("POST", "/api/owner/setup", { pin: "1234" }, { "x-facin-tenant": vitima.tenant });
-  assert.equal(ataque.status, 401);
+  const ataque = await req("POST", "/api/owner/setup", { pin: "123456" }, { "x-facin-tenant": vitima.tenant });
+  assert.equal(ataque.status, 404);
+  const comSuporte = await req("POST", "/api/owner/setup", { pin: "123456" }, { "x-facin-tenant": vitima.tenant, ...COM_SUPORTE });
+  assert.equal(comSuporte.status, 401);
   const row = sqlite.prepare("SELECT pin_hash FROM owner_auth WHERE tenant_id = ?").get(vitima.tenant) as { pin_hash: string };
   assert.equal(row.pin_hash, "", "o PIN da empresa foi criado sem login");
-  const login = await req("POST", "/api/owner/login", { pin: "1234" }, { "x-facin-tenant": vitima.tenant });
+  const login = await req("POST", "/api/owner/login", { pin: "123456" }, { "x-facin-tenant": vitima.tenant });
   assert.equal(login.status, 401);
-  // Com o piloto já tendo dono, o `default` também não cria PIN sem token.
-  const piloto = await req("POST", "/api/owner/setup", { pin: "1234" });
+  // Com o piloto já tendo dono, o `default` também não cria PIN sem token,
+  // nem com o segredo do suporte.
+  const piloto = await req("POST", "/api/owner/setup", { pin: "123456" }, COM_SUPORTE);
   assert.equal(piloto.status, 404);
   // Logada na conta, a dona cria o PIN dela (uma vez só).
-  const daDona = await req("POST", "/api/owner/setup", { pin: "4321" }, vitima.auth);
+  const daDona = await req("POST", "/api/owner/setup", { pin: "432100" }, vitima.auth);
   assert.equal(daDona.status, 200);
-  const deNovo = await req("POST", "/api/owner/setup", { pin: "9999" }, vitima.auth);
+  const deNovo = await req("POST", "/api/owner/setup", { pin: "999999" }, vitima.auth);
   assert.equal(deNovo.status, 409);
 });
 
@@ -124,12 +131,12 @@ test("guarda: sem token é 401 mesmo sem PIN; token de outra empresa também", a
 
 test("limite: 5 PINs errados bloqueiam o 6º, até o certo; senha e cadastro também", async () => {
   const { req } = setup();
-  assert.equal((await req("POST", "/api/owner/setup", { pin: "2468" })).status, 200);
+  assert.equal((await req("POST", "/api/owner/setup", { pin: "246800" }, COM_SUPORTE)).status, 200);
   for (let i = 0; i < 5; i++) {
-    const r = await req("POST", "/api/owner/login", { pin: "1111" }, { "cf-connecting-ip": "203.0.113.9" });
+    const r = await req("POST", "/api/owner/login", { pin: "111111" }, { "cf-connecting-ip": "203.0.113.9" });
     assert.equal(r.status, 401);
   }
-  const bloqueado = await req("POST", "/api/owner/login", { pin: "2468" }, { "cf-connecting-ip": "203.0.113.10" });
+  const bloqueado = await req("POST", "/api/owner/login", { pin: "246800" }, { "cf-connecting-ip": "203.0.113.10" });
   assert.equal(bloqueado.status, 429);
   assert.match(String(bloqueado.body.error), /tentativas|minuto/i);
 
@@ -406,9 +413,9 @@ test("M5: a troca de endereço é uma transação: falhou no meio, nada muda", a
 
 test("limite: 30 PINs errados ao mesmo tempo, no máximo 5 passam do limite", async () => {
   const { req } = setup();
-  assert.equal((await req("POST", "/api/owner/setup", { pin: "2468" })).status, 200);
+  assert.equal((await req("POST", "/api/owner/setup", { pin: "246800" }, COM_SUPORTE)).status, 200);
   const respostas = await Promise.all(Array.from({ length: 30 }, (_, i) =>
-    req("POST", "/api/owner/login", { pin: "1111" }, { "cf-connecting-ip": `203.0.113.${i + 1}` })));
+    req("POST", "/api/owner/login", { pin: "111111" }, { "cf-connecting-ip": `203.0.113.${i + 1}` })));
   const passaram = respostas.filter((r) => r.status !== 429).length;
   assert.ok(passaram <= 5, `${passaram} tentativas passaram`);
 });
@@ -419,24 +426,26 @@ test("A2/B3: pedir serviço tem limite por IP; consultar e cancelar também", as
   const { tipo } = await primeiros(req, loja.tenant);
   const ip = { "cf-connecting-ip": "198.18.0.1" };
   const pedidos = [];
-  for (let i = 0; i < 11; i++) {
+  for (let i = 0; i < 31; i++) {
     pedidos.push(await req("POST", `/api/public/solicitacoes?tenant=${loja.tenant}`, {
       nome: "Cliente", telefone: `(81) 97000-00${String(i).padStart(2, "0")}`, tipo_servico_id: tipo,
       endereco: "Rua A, 10, Centro", descricao_problema: "Vazamento na pia",
     }, ip));
   }
-  assert.equal(pedidos.filter((r) => r.status === 201).length, 10);
-  assert.equal(pedidos[10].status, 429);
+  // LIMITE_PUBLICO: 30 por hora por IP e empresa.
+  assert.equal(pedidos.filter((r) => r.status === 201).length, 30);
+  assert.equal(pedidos[30].status, 429);
   // Outro IP segue pedindo: não há teto por empresa (um estranho travaria a loja).
   assert.equal((await pedir(req, loja.tenant, tipo)).status, 201);
 
+  // LIMITE_CONSULTA: 20 a cada 15 min por IP e empresa.
   const consultas = [];
-  for (let i = 0; i < 11; i++) {
-    consultas.push(await req("GET", `/api/public/solicitacoes/SOL-${i + 1}?telefone=81911112222&tenant=${loja.tenant}`, undefined, { "cf-connecting-ip": "198.18.0.2" }));
+  for (let i = 0; i < 21; i++) {
+    consultas.push(await req("GET", `/api/public/solicitacoes/SOL-${i + 1}-ABCDEF?telefone=81911112222&tenant=${loja.tenant}`, undefined, { "cf-connecting-ip": "198.18.0.2" }));
   }
-  assert.equal(consultas.filter((r) => r.status === 404).length, 10);
-  assert.equal(consultas[10].status, 429);
-  const cancelar = await req("POST", `/api/public/solicitacoes/SOL-1/cancelar?tenant=${loja.tenant}`, { telefone: "81970000000" }, { "cf-connecting-ip": "198.18.0.2" });
+  assert.equal(consultas.filter((r) => r.status === 404).length, 20);
+  assert.equal(consultas[20].status, 429);
+  const cancelar = await req("POST", `/api/public/solicitacoes/SOL-1-ABCDEF/cancelar?tenant=${loja.tenant}`, { telefone: "81970000000" }, { "cf-connecting-ip": "198.18.0.2" });
   assert.equal(cancelar.status, 429);
 });
 

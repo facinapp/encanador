@@ -56,14 +56,15 @@ test("API: solicitação pública cria SOL-N com status solicitada", async () =>
   const { req } = setup();
   const { res, body } = await req("/api/public/solicitacoes", { method: "POST", body: SOLICITACAO() });
   assert.equal(res.status, 201);
-  assert.equal(body.identifier, "SOL-1");
+  // Número sequencial + sufixo aleatório: o código do vizinho não é adivinhável.
+  assert.match(body.identifier, /^SOL-1-[0-9A-HJKMNP-TV-Z]{6}$/);
   assert.equal(body.solicitacao.status, "solicitada");
   // Rota pública: o endereço do cliente nunca volta na resposta.
   assert.equal(body.solicitacao.endereco, undefined);
   // Acompanhar exige o número E o telefone; não há lista só pelo telefone.
-  const minha = await req("/api/public/solicitacoes/SOL-1?telefone=(81) 99999-8888");
+  const minha = await req(`/api/public/solicitacoes/${body.identifier}?telefone=(81) 99999-8888`);
   assert.equal(minha.res.status, 200);
-  assert.equal(minha.body.solicitacao.identifier, "SOL-1");
+  assert.equal(minha.body.solicitacao.identifier, body.identifier);
   const lista = await req("/api/public/minhas-solicitacoes?telefone=(81) 99999-8888");
   assert.equal(lista.res.status, 404);
 });

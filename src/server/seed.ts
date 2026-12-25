@@ -6,7 +6,7 @@
  * (piloto) ou quando o tenant novo não tem prestadores (seedTenant).
  * Sample data must never fail a request; retry on the next one.
  */
-import { get, query, run } from "./db.ts";
+import { get, lote, query, run } from "./db.ts";
 
 /** [id, nome, descricao, area, pede_visita_tecnica] */
 const TIPOS_SERVICO: ReadonlyArray<readonly [number, string, string, string, number]> = [
@@ -92,38 +92,47 @@ export async function seedTenant(tenant: string): Promise<void> {
     "SELECT COUNT(*) as count FROM prestadores WHERE tenant_id = ?", [tenant],
   );
   if ((existing?.count ?? 0) > 0) return;
-  for (const [, nome, descricao, area, pedeVisita] of TIPOS_SERVICO) {
-    await run(
-      `INSERT INTO tipos_servico (tenant_id, nome, descricao, area, pede_visita_tecnica)
-       VALUES (?, ?, ?, ?, ?)`,
-      [tenant, nome, descricao, area, pedeVisita],
-    );
-  }
-  for (const [, name, email, area, color] of PRESTADORES) {
-    await run(
-      "INSERT INTO prestadores (tenant_id, name, email, area, color) VALUES (?, ?, ?, ?, ?)",
-      [tenant, name, email, area, color],
-    );
-  }
   const tenantRow = await get<{ nome: string }>(
     "SELECT nome FROM tenants WHERE tenant_id = ?", [tenant],
   ).catch(() => null);
-  const nomeEmpresa = tenantRow?.nome?.trim() || "";
-  await run(
-    `INSERT OR IGNORE INTO configuracoes (tenant_id, nome, taxa_visita, validade_orcamento_dias)
-     VALUES (?, ?, 80, 7)`,
-    [tenant, nomeEmpresa],
-  );
-  if (nomeEmpresa) {
-    await run(
-      "UPDATE configuracoes SET nome = CASE WHEN nome = '' THEN ? ELSE nome END WHERE tenant_id = ?",
-      [nomeEmpresa, tenant],
-    );
+  await lote(instrucoesDoSeed(tenant, tenantRow?.nome?.trim() || ""));
+}
+
+/**
+ * As instruções do seed de um tenant novo, para rodar num lote só (o
+ * cadastro junta com a conta, o tenant e o owner_auth: uma ida ao D1).
+ */
+export function instrucoesDoSeed(tenant: string, nomeEmpresa: string): Array<{ sql: string; params: unknown[] }> {
+  const stmts: Array<{ sql: string; params: unknown[] }> = [];
+  for (const [, nome, descricao, area, pedeVisita] of TIPOS_SERVICO) {
+    stmts.push({
+      sql: `INSERT INTO tipos_servico (tenant_id, nome, descricao, area, pede_visita_tecnica)
+       VALUES (?, ?, ?, ?, ?)`,
+      params: [tenant, nome, descricao, area, pedeVisita],
+    });
   }
-  await run(
-    "INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp) VALUES (?, ?, '')",
-    [tenant, nomeEmpresa],
-  );
+  for (const [, name, email, area, color] of PRESTADORES) {
+    stmts.push({
+      sql: "INSERT INTO prestadores (tenant_id, name, email, area, color) VALUES (?, ?, ?, ?, ?)",
+      params: [tenant, name, email, area, color],
+    });
+  }
+  stmts.push({
+    sql: `INSERT OR IGNORE INTO configuracoes (tenant_id, nome, taxa_visita, validade_orcamento_dias)
+     VALUES (?, ?, 80, 7)`,
+    params: [tenant, nomeEmpresa],
+  });
+  if (nomeEmpresa) {
+    stmts.push({
+      sql: "UPDATE configuracoes SET nome = CASE WHEN nome = '' THEN ? ELSE nome END WHERE tenant_id = ?",
+      params: [nomeEmpresa, tenant],
+    });
+  }
+  stmts.push({
+    sql: "INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp) VALUES (?, ?, '')",
+    params: [tenant, nomeEmpresa],
+  });
+  return stmts;
 }
 
 export async function listPrestadores(tenant: string): Promise<unknown[]> {

@@ -25,6 +25,13 @@ export const DEFAULT_TENANT = "default";
 
 const TENANT_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
+/** Tenant vindo da URL ou do header, em minúsculas; "" quando não é um slug válido. */
+export function normalizarTenant(valor: unknown): string {
+  if (typeof valor !== "string") return "";
+  const t = valor.trim().toLowerCase();
+  return TENANT_RE.test(t) ? t : "";
+}
+
 export function resolveTenantId(c: {
   env?: Record<string, unknown>;
   req?: { header?: (name: string) => string | undefined; query?: (name: string) => string | undefined | null };
@@ -34,12 +41,14 @@ export function resolveTenantId(c: {
     const fromContext = c.get?.("tenantId");
     if (typeof fromContext === "string" && TENANT_RE.test(fromContext)) return fromContext;
   } catch { /* contexto sem tenant — segue para as outras fontes */ }
+  // Maiúsculas e espaços viram o mesmo endereço (`?tenant=LOJA-A` é a
+  // loja-a): antes caíam no `default` em silêncio e abriam outra loja.
   try {
-    const fromQuery = c.req?.query?.("tenant");
-    if (typeof fromQuery === "string" && TENANT_RE.test(fromQuery)) return fromQuery;
+    const fromQuery = normalizarTenant(c.req?.query?.("tenant"));
+    if (fromQuery) return fromQuery;
   } catch { /* sem query — segue */ }
-  const fromHeader = c.req?.header?.("x-facin-tenant");
-  if (typeof fromHeader === "string" && TENANT_RE.test(fromHeader)) return fromHeader;
+  const fromHeader = normalizarTenant(c.req?.header?.("x-facin-tenant"));
+  if (fromHeader) return fromHeader;
   const fromEnv = c.env?.FACIN_TENANT_ID;
   if (typeof fromEnv === "string" && TENANT_RE.test(fromEnv)) return fromEnv;
   return DEFAULT_TENANT;

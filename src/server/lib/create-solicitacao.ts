@@ -13,7 +13,7 @@
  * observações, para o dono conferir. Pelo painel, o dono atualiza o cliente.
  */
 import { get, run } from "../db.ts";
-import { digitsOnly, isValidPhoneBR } from "../../shared/format.ts";
+import { telefoneBR, isValidPhoneBR } from "../../shared/format.ts";
 import { nextSolicitacaoIdentifier } from "./identifiers.ts";
 
 export interface CreateSolicitacaoInput {
@@ -25,11 +25,19 @@ export interface CreateSolicitacaoInput {
   endereco: string;
   descricaoProblema: string;
   origem?: string;
+  /**
+   * Chamado depois de validar tudo e antes de gravar qualquer linha (a rota
+   * pública conta o limite aqui, para erro de formulário não pesar).
+   * Devolve uma mensagem para recusar com 429, ou null para seguir.
+   */
+  antesDeGravar?: () => Promise<string | null>;
 }
 
 export interface CreateSolicitacaoResult {
   ok: boolean;
   error?: string;
+  /** 429 quando `antesDeGravar` recusou; senão erro de formulário (400). */
+  status?: 400 | 429;
   solicitacaoId?: number;
   identifier?: string;
   clienteId?: number;
@@ -40,7 +48,7 @@ export async function createSolicitacao(
 ): Promise<CreateSolicitacaoResult> {
   const tenant = input.tenant;
   const nome = (input.nome ?? "").trim();
-  const telefone = digitsOnly(input.telefone ?? "");
+  const telefone = telefoneBR(input.telefone ?? "");
   const endereco = (input.endereco ?? "").trim();
   const descricao = (input.descricaoProblema ?? "").trim();
 
@@ -57,6 +65,11 @@ export async function createSolicitacao(
     [input.tipoServicoId, tenant],
   );
   if (!tipo || tipo.ativo !== 1) return { ok: false, error: "Tipo de serviço não encontrado." };
+
+  if (input.antesDeGravar) {
+    const recusa = await input.antesDeGravar();
+    if (recusa) return { ok: false, status: 429, error: recusa };
+  }
 
   let cliente = await get<{ id: number; name: string }>(
     "SELECT id, name FROM clientes WHERE tenant_id = ? AND phone = ?",

@@ -15,16 +15,16 @@
  * o pedido traz um tenant explícito (`?tenant=` ou `x-facin-tenant`), ele
  * tem de ser o mesmo do claim.
  */
-import { get, run } from "../db.ts";
-import { signOwnerToken, verifyOwnerToken, hashPin, verifyPin, hashLegado, isValidPin, generateJwtSecret } from "../core/cripto.ts";
-import { DEFAULT_TENANT } from "./tenancy.ts";
+import { get, query, run } from "../db.ts";
+import { signOwnerToken, verifyOwnerToken, hashPin, verifyPin, hashLegado, isValidPin, isValidPinNovo, generateJwtSecret } from "../core/cripto.ts";
+import { DEFAULT_TENANT, normalizarTenant } from "./tenancy.ts";
 
 export interface OwnerClaims {
   tenant: string;
   iss?: string;
 }
 
-export { isValidPin, generateJwtSecret };
+export { isValidPin, isValidPinNovo, generateJwtSecret };
 
 interface OwnerAuthRow {
   pin_hash: string;
@@ -76,7 +76,9 @@ export async function ownerHasPin(_c: unknown, tenant: string): Promise<boolean>
  * Primeiro PIN do tenant piloto (`default`), só numa instalação nova, quando
  * ainda não existe nenhuma linha em `owner_auth`. Empresas de verdade nascem
  * no cadastro já com a linha criada, então nunca passam por aqui, e ninguém
- * "reserva" ou toma uma empresa criando um PIN para ela.
+ * "reserva" ou toma uma empresa criando um PIN para ela. A rota ainda exige
+ * o segredo do suporte (`suporteAutorizado`): sem ele, o primeiro anônimo a
+ * abrir um banco vazio ficaria com o piloto.
  */
 export async function podeCriarPrimeiroPin(tenant: string): Promise<boolean> {
   if (tenant !== DEFAULT_TENANT) return false;
@@ -98,7 +100,7 @@ export async function setupOwnerPin(
   if (!(await podeCriarPrimeiroPin(tenant))) {
     return { ok: false, status: 404, error: "Empresa não encontrada. Para criar a sua, faça o cadastro com e-mail e senha." };
   }
-  if (!isValidPin(pin)) return { ok: false, status: 400, error: "PIN inválido. Use de 4 a 8 dígitos." };
+  if (!isValidPinNovo(pin)) return { ok: false, status: 400, error: "PIN inválido. Use de 6 a 8 dígitos." };
   const res = await run(
     "INSERT OR IGNORE INTO owner_auth (tenant_id, pin_hash, jwt_secret) VALUES (?, ?, ?)",
     [tenant, await hashPin(pin), generateJwtSecret()],
@@ -107,22 +109,75 @@ export async function setupOwnerPin(
   return { ok: true };
 }
 
+/** Comparação em tempo constante de dois textos (segredo do suporte). */
+function mesmoTexto(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+/**
+ * O pedido traz o segredo do suporte (`x-facin-suporte` igual ao
+ * FACIN_SUPORTE_TOKEN do Worker, com 16 caracteres ou mais)?
+ */
+export function suporteAutorizado(c: Ctx): boolean {
+  const segredo = typeof c.env?.FACIN_SUPORTE_TOKEN === "string" ? c.env.FACIN_SUPORTE_TOKEN : "";
+  if (segredo.length < 16) return false;
+  return mesmoTexto(c.req?.header?.("x-facin-suporte") ?? "", segredo);
+}
+
 /**
  * PIN de uma empresa que entrou pela conta (e-mail/Google): só com o token
- * do dono, e só quando ainda não há PIN. Trocar um PIN existente fica com o
- * suporte.
+ * do dono, e só quando ainda não há PIN. Trocar um PIN existente é
+ * `trocarPin`, que pede o PIN atual ou a senha da conta.
  */
 export async function criarPinDaConta(
   tenant: string,
   pin: string,
 ): Promise<{ ok: boolean; status?: 400 | 409; error?: string }> {
-  if (!isValidPin(pin)) return { ok: false, status: 400, error: "PIN inválido. Use de 4 a 8 dígitos." };
+  if (!isValidPinNovo(pin)) return { ok: false, status: 400, error: "PIN inválido. Use de 6 a 8 dígitos." };
   const res = await run(
     "UPDATE owner_auth SET pin_hash = ?, updated_at = datetime('now') WHERE tenant_id = ? AND pin_hash = ''",
     [await hashPin(pin), tenant],
   );
   if (!res.changes) return { ok: false, status: 409, error: "PIN já criado para esta empresa." };
   return { ok: true };
+}
+
+/**
+ * Troca o PIN (ou cria, se ainda não há) de quem já está logado. Pede o PIN
+ * atual OU a senha da conta: um token roubado sozinho não troca o PIN nem
+ * tira o dono. Depois da troca o `jwt_secret` muda (tokens antigos param de
+ * valer) e um token novo volta para quem trocou.
+ */
+export async function trocarPin(
+  tenant: string,
+  pinNovo: string,
+  prova: { pinAtual?: string; senha?: string },
+): Promise<{ ok: boolean; status?: 400 | 403; error?: string; token?: string }> {
+  if (!isValidPinNovo(pinNovo)) return { ok: false, status: 400, error: "PIN inválido. Use de 6 a 8 dígitos." };
+  const row = await getOwnerAuth(tenant);
+  if (!row) return { ok: false, status: 403, error: "Confirme com o PIN atual ou a senha da conta." };
+  let confirmado = false;
+  const pinAtual = String(prova.pinAtual ?? "");
+  if (pinAtual && row.pin_hash && isValidPin(pinAtual)) confirmado = await verifyPin(pinAtual, row.pin_hash);
+  const senha = String(prova.senha ?? "");
+  if (!confirmado && senha) {
+    const contas = await query<{ senha_hash: string }>(
+      "SELECT senha_hash FROM tenant_contas WHERE tenant_id = ? AND senha_hash <> ''", [tenant],
+    );
+    for (const conta of contas) {
+      if (await verifyPin(senha, conta.senha_hash)) { confirmado = true; break; }
+    }
+  }
+  if (!confirmado) return { ok: false, status: 403, error: "PIN atual ou senha incorretos." };
+  const segredo = generateJwtSecret();
+  await run(
+    "UPDATE owner_auth SET pin_hash = ?, jwt_secret = ?, updated_at = datetime('now') WHERE tenant_id = ?",
+    [await hashPin(pinNovo), segredo, tenant],
+  );
+  return { ok: true, token: await signOwnerToken(segredo, tenant, 24 * 60 * 60) };
 }
 
 /** Valida o PIN e devolve o token de sessão (24h). Hash antigo é refeito em PBKDF2. */
@@ -147,12 +202,10 @@ export async function loginOwnerPin(
 /** Tenant explícito na URL (?tenant=) ou no header x-facin-tenant. */
 function explicitRequestTenant(c: Ctx): string | null {
   try {
-    const fromQuery = c.req?.query?.("tenant");
-    if (typeof fromQuery === "string" && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(fromQuery)) return fromQuery;
+    const fromQuery = normalizarTenant(c.req?.query?.("tenant"));
+    if (fromQuery) return fromQuery;
   } catch { /* sem query */ }
-  const fromHeader = c.req?.header?.("x-facin-tenant");
-  if (typeof fromHeader === "string" && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(fromHeader)) return fromHeader;
-  return null;
+  return normalizarTenant(c.req?.header?.("x-facin-tenant")) || null;
 }
 
 /**

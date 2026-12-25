@@ -10,7 +10,7 @@
 import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
-import { requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, ownerHasPin, criarPinDaConta } from "../lib/auth.ts";
+import { requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, ownerHasPin, criarPinDaConta, trocarPin, suporteAutorizado } from "../lib/auth.ts";
 import {
   LIMITE_CONTA, LIMITE_IP, ipDoPedido, tentar,
   limparTentativas, mensagemBloqueio as mensagemBloqueioLogin,
@@ -51,7 +51,8 @@ async function guard(c: Parameters<typeof requireOwner>[0]) {
 /* ---------- PIN do dono ---------- */
 
 // Sem token, o setup só cria o primeiro PIN do piloto (`default`) numa
-// instalação nova. Uma empresa cadastrada só cria o PIN já logada na conta.
+// instalação nova, e só com o segredo do suporte (`x-facin-suporte`); sem
+// ele, 404. Uma empresa cadastrada só cria o PIN já logada na conta.
 ownerRoutes.post("/api/owner/setup", async (c) => {
   const tenant = tenantId(c);
   const body = await c.req.json().catch(() => null) as { pin?: string } | null;
@@ -61,6 +62,9 @@ ownerRoutes.post("/api/owner/setup", async (c) => {
     const result = await criarPinDaConta(owner.tenant, pin);
     if (!result.ok) return c.json({ error: result.error }, result.status ?? 400);
     return c.json({ ok: true });
+  }
+  if (!suporteAutorizado(c as never)) {
+    return c.json({ error: "Empresa não encontrada. Para criar a sua, faça o cadastro com e-mail e senha." }, 404);
   }
   if (await ownerHasPin(c, tenant)) {
     return c.json({ error: "PIN já criado para esta empresa — entre com o PIN." }, 409);
@@ -85,6 +89,25 @@ ownerRoutes.post("/api/owner/login", async (c) => {
   if (!result.ok) return c.json({ error: result.error }, 401);
   await limparTentativas(chavePin);
   return c.json({ ok: true, token: result.token, tenant });
+});
+
+// Trocar (ou criar) o PIN já logado: pede o PIN atual ou a senha da conta,
+// com o mesmo limite do login (a conferência do PIN atual é um palpite).
+ownerRoutes.post("/api/owner/pin", async (c) => {
+  const owner = await requireOwner(c as never);
+  if (!owner) return c.json({ error: "Login necessário." }, 401);
+  const body = await c.req.json().catch(() => null) as { pin_novo?: string; pin_atual?: string; senha?: string } | null;
+  const pinNovo = String(body?.pin_novo ?? "");
+  if (!body?.pin_atual && !body?.senha) {
+    return c.json({ error: "Confirme com o PIN atual ou a senha da conta." }, 400);
+  }
+  const chavePin = `pin:${owner.tenant}`;
+  const espera = await tentar([[chavePin, LIMITE_CONTA], [`ip:${ipDoPedido(c)}`, LIMITE_IP]]);
+  if (espera > 0) return c.json({ error: mensagemBloqueioLogin(espera) }, 429);
+  const result = await trocarPin(owner.tenant, pinNovo, { pinAtual: body?.pin_atual, senha: body?.senha });
+  if (!result.ok) return c.json({ error: result.error }, result.status ?? 400);
+  await limparTentativas(chavePin);
+  return c.json({ ok: true, token: result.token, tenant: owner.tenant });
 });
 
 ownerRoutes.get("/api/owner/status", async (c) => {
