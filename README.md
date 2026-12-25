@@ -1,5 +1,10 @@
 # Studio OS
 
+> **Atenção:** o app no ar é o facin encanador (Hono no Cloudflare Workers +
+> D1 + Preact, em `src/server` e `src/client`). O "Studio OS" em Express
+> descrito abaixo era sobra de template e foi apagado do repositório; as
+> seções dele ficam só como histórico. Veja "Segurança" no fim.
+
 Self-hosted booking, class-pack and membership management for boutique studios —
 yoga, pilates, martial arts, climbing, dance, small gyms. The Mindbody escape hatch.
 
@@ -330,3 +335,35 @@ confere o plano e libera o pago.
   Studio do thelinkpays, em Apps, e aparece uma vez só.
 - Sem a chave, o app segue como antes (ativação manual pelo suporte).
 - Publicação: cada merge no branch principal publica pelo Workers Builds.
+
+## Segurança
+
+O que o Worker garante hoje (testes em `src/server/seguranca.test.ts`):
+
+- **Painel só com token.** Toda rota do dono exige o token assinado com o
+  segredo da própria empresa (`owner_auth.jwt_secret`). Não existe modo
+  piloto aberto, Cloudflare Access nem PIN/segredo global
+  (`FACIN_OWNER_PIN`, `FACIN_JWT_SECRET`, `CF_ACCESS_*` saíram).
+- **PIN.** `/api/owner/setup` sem token só cria o primeiro PIN do piloto
+  `default` numa instalação nova; qualquer outra empresa dá 404. A dona
+  logada na conta cria o PIN dela uma vez.
+- **Google.** O `id_token` é conferido no Google (`core/google.ts`). Sem
+  `GOOGLE_CLIENT_ID` (segredo do Worker), o login com Google responde 503.
+- **Limite de tentativas** (`core/limite.ts`): 5 erros de PIN por empresa ou
+  de senha por e-mail, 20 por IP, em 15 min, bloqueiam; cadastro no máximo 5
+  por IP por hora. PIN e senha em PBKDF2.
+- **Plano pago** só pelo thelinkpays ou pelo suporte
+  (`/api/suporte/plano` com `FACIN_SUPORTE_TOKEN`); o dono nunca marca.
+- **Isolamento.** Todo JOIN liga o `tenant_id`; ids do corpo são conferidos
+  na empresa do pedido.
+- **Endereço do cliente.** Nenhuma rota pública devolve endereço, descrição
+  do problema, valores, nome ou telefone do cliente. Pelo telefone (e o
+  número SOL-N) o cliente vê só número, tipo de serviço, status e data.
+- **Pix, WhatsApp e nome por empresa**, em Ajustes. `FACIN_PIX_*`,
+  `FACIN_WHATSAPP` e `FACIN_SHOP_NAME` só valem para o piloto `default`.
+- **SOL-N** sai de um contador único e atômico no D1.
+- **Troca de endereço (slug)** uma vez só, antes do plano pago.
+
+Migração a aplicar no D1 que já existe, **antes** do merge (o merge publica o
+Worker): `wrangler d1 migrations apply db-encanador --remote`
+(`migrations/0002_seguranca.sql`).
